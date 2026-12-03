@@ -15,3 +15,4 @@
 
 # 注意：plugin/node_modules 是**有意提交**的——插件在 DSH 里通过 junction 运行，
 # Electron 只会在资源目录内解析模块，所以 unpdf / schemastery / cosmokit 必须随包分发。
+.edge-profile/

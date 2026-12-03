@@ -10,6 +10,16 @@ PDF 语料 → 文本/元数据/参考文献 → 模型抽概念（强制逐字�
                                         6 个对话工具 · 交互式面板 · 离线星系图 HTML
 ```
 
+## 界面预览
+
+导出到单文件 HTML 的星系图（离线可开，此图用的是 `samples/` 里 4 篇论文 + 76 个概念）：
+
+![导出的离线星系图（深色）](docs/screenshots/export-dark.png)
+
+浅色主题：
+
+![导出的离线星系图（浅色）](docs/screenshots/export-light.png)
+
 ## 它能做什么
 
 - **索引**：扫一个目录里的 PDF，抽标题/作者/年份/arXiv ID/参考文献，用模型从正文抽概念，每个概念必须附一句**逐字原文引用**；找不到原文的条目直接丢弃并计数（不会出现凭空捏造的概念）。
@@ -115,6 +125,10 @@ node scripts/test-pipeline.mjs    # 桩模型跑通 索引→查询→路径→�
 node scripts/test-offline.mjs     # 无模型/断网时的降级
 node scripts/test-roles.mjs       # 双实例角色隔离
 ```
+
+## 许可
+
+[MIT](LICENSE) © 2026 0sleepingdragon0 —— 可自由使用、修改、分发、商用，保留版权与许可声明即可。
 
 ## 已知限制
 
