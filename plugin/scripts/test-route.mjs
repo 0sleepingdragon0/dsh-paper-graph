@@ -70,7 +70,7 @@ const tables = {
 
 let routes = []
 let injectedServices = []
-let credentialRecord = { kind: 'grant', payload: { apiKey: 'sk-test-1234567890abcdef', baseURL: 'https://old.example/v1', model: 'old-model' } }
+let credentialRecord = { kind: 'grant', payload: { apiKey: 'sk-test-placeholder-0000', baseURL: 'https://old.example/v1', model: 'old-model' } }
 let configEdits = []
 const fakeCtx = {
   logger: { info() {}, warn() {}, error() {} },
@@ -250,7 +250,7 @@ const posted = await settingsPost.fetch(
   new Request('http://127.0.0.1/api/paper-graph/settings', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ llmSource: 'api', baseURL: 'https://api.example/v1', model: 'gpt-test', apiKey: 'sk-live-abcdefghijklmnop' }),
+    body: JSON.stringify({ llmSource: 'api', baseURL: 'https://api.example/v1', model: 'gpt-test', apiKey: 'sk-fake-placeholder-1111' }),
   }),
 )
 check('settings POST answers 200', posted.status === 200, String(posted.status))
@@ -258,8 +258,8 @@ const saved = await posted.json()
 check('settings POST reports persistence', saved.persisted === true)
 check('settings POST applies the source', saved.llmSource === 'api', saved.llmSource)
 check('settings POST applies the endpoint', saved.baseURL === 'https://api.example/v1', saved.baseURL)
-check('settings POST masks the new key', saved.apiKeyHint.includes('***') && saved.apiKeyHint.endsWith('mnop'), saved.apiKeyHint)
-check('settings POST records the key in the credential store', credentialRecord?.payload?.apiKey === 'sk-live-abcdefghijklmnop')
+check('settings POST masks the new key', saved.apiKeyHint.includes('***') && saved.apiKeyHint.endsWith('1111'), saved.apiKeyHint)
+check('settings POST records the key in the credential store', credentialRecord?.payload?.apiKey === 'sk-fake-placeholder-1111')
 check('settings POST keeps the endpoint in the credential payload', credentialRecord?.payload?.baseURL === 'https://api.example/v1')
 check('settings POST wrote the plugin config once', configEdits.length === 1, String(configEdits.length))
 check('settings POST persists llmSource into the config', configEdits[0]?.next?.llmSource === 'api')

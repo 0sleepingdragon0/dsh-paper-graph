@@ -8,11 +8,12 @@
  * Usage: node scripts/build-demo.mjs [storageDir] [outFile]
  */
 import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
 import { buildPanelPayload } from '../src/panel-data.js'
 
 const DEFAULTS = {
-  storage: join(process.env.DSH_HOME ?? 'C:/Users/Lenovo/.dsh', 'storages', 'paper_graph'),
+  storage: join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'storages', 'paper_graph'),
   out: resolve(import.meta.dirname, '..', 'assets', 'demo-graph.json'),
 }
 
@@ -71,7 +72,15 @@ if (papers === 0) {
 }
 
 const payload = buildPanelPayload(snapshot, { maxNodes: 3000 })
-payload.meta = { ...payload.meta, demo: { title: '演示图谱', storage } }
+// The demo ships with the plugin, so it must not carry this machine's layout:
+// no absolute pdf paths, no storage directory, no user name.
+for (const detail of Object.values(payload.details ?? {})) {
+  if (detail?.kind === 'paper' && detail.pdfPath) detail.pdfPath = basename(String(detail.pdfPath))
+}
+payload.meta = {
+  ...payload.meta,
+  demo: { title: '演示图谱', storage: `~/.dsh/storages/${basename(storage)}` },
+}
 
 await mkdir(dirname(out), { recursive: true })
 await writeFile(out, `${JSON.stringify(payload)}\n`, 'utf8')
