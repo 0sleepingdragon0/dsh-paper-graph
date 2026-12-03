@@ -1,0 +1,6 @@
+# 统一换行，避免 Windows 上出现「LF will be replaced by CRLF」噪音
+* text=auto eol=lf
+
+*.pdf binary
+*.png binary
+*.jpg binary

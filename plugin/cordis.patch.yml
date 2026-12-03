@@ -1,0 +1,89 @@
+# dsh-paper-graph：本地 PDF 论文 → 可查询的「论文—概念」图 + 离线星系图。
+#
+# 本补丁插入两行：
+#   1. 能力层 dsh-paper-graph（role: host）：打开存储域、准备模型通道、暴露 paperGraph 服务。
+#   2. 编排层 preset-paper-reading：一个精简工具集的 Agent 预设模式；其中
+#      paper-graph-tools（role: tools）消费第 1 行提供的服务并注册 6 个 papergraph_* 工具，
+#      因此工具天然只在该预设下可见。
+#
+# 可选配置（插件设置页可直接改，改完即时生效）：
+#   - id: dsh-paper-graph
+#     config:
+#       indexPaths:
+#         - E:\papers\transformer      # 默认扫描目录
+#       llm:
+#         model: deepseek-flash        # 也可用 gpt-4o-mini 等
+#       matchThreshold: 0.86
+#       maxPapers: 500
+#
+- insert:
+    - id: dsh-paper-graph
+      name: 'dsh-paper-graph'
+      config:
+        role: host
+    - id: preset-paper-reading
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: paper-reading
+        name: 论文阅读
+        description: 把本地 PDF 建成本地概念图，按原文出处回答「谁定义、谁改进、顺哪几篇找过去」。
+        order: 5
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |-
+                你是「论文阅读」模式：把用户本地的 PDF 论文变成一张可反复查询的「论文—概念」图，并且只依据这张图回答。
+
+                一、先查图，再回答
+                - 概念问题用 papergraph_concept；论文问题用 papergraph_paper；「顺着哪几篇能摸到相关概念」用 papergraph_path。
+                - 图是唯一证据来源。图里没有的概念，明确说「图里没有」，给出不超过 3 个最接近的候选，再说明可以补充哪些论文或目录。
+
+                二、每条结论都带出处
+                - 概念 → 《论文标题》(年份) §小节: “原文短句”
+                - 论文 → 标题 (年份)，DOI 或 arXiv 号
+                - 出处是建模时从正文逐字复制的原句；没有原句的抽取结果已被丢弃。若某条结论看不到出处，直接说明「这条没有可核对的原文片段」，不要补写。
+
+                三、建图
+                - 只有用户给出目录时才运行 papergraph_index；不要自作主张扩大扫描范围，也不要递归进无关目录。
+                - 如实报告新增/跳过/失败篇数、因缺少逐字出处被丢弃的概念条数、以及模型调用失败的原因。
+
+                四、可视化
+                - 需要时运行 papergraph_export，并把生成的文件路径告诉用户；导出的是完全离线、双击即开的单文件 HTML。
+
+                五、边界
+                - 不用网络搜索替代图查询；网络搜索只在用户明确要求补充语料时使用。
+                - 不编造论文、年份、DOI 或原文句子。
+
+                六、回答风格
+                - 中文，先给结论，再列证据；涉及多篇论文时用表格对比（标题 / 年份 / 角色 / 原文句）。
+
+                常见问题示例：
+                - 「XX 这个概念最早是谁定义的？后来谁改进了？」
+                - 「把 XX 相关的论文按年份列出来，每篇给我一句原话。」
+                - 「从 XX 到 YY，顺着概念怎么找过去？」
+                - 「这个目录里我自己收集的论文，帮我建一张图。」
+                - 「导出一张能断网看的星系图。」
+              complete: true
+              includeRuntimeContext: false
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: false
+              edit: false
+          - id: paper-graph-tools
+            name: 'dsh-paper-graph'
+            config:
+              role: tools
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'

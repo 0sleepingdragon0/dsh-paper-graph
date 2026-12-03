@@ -1,0 +1,17 @@
+# 论文语料（几十 MB，属于输入数据，不进版本库）
+/samples/
+/samples20/
+
+# 生成的图谱与导出物
+/paper-graph/
+/*.html
+
+# 会话期临时目录与运行状态
+/.acl-repair/
+/.dsh/
+.gate-log.txt
+*.log
+*.part
+
+# 注意：plugin/node_modules 是**有意提交**的——插件在 DSH 里通过 junction 运行，
+# Electron 只会在资源目录内解析模块，所以 unpdf / schemastery / cosmokit 必须随包分发。
