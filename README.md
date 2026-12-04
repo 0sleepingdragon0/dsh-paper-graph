@@ -31,13 +31,18 @@ PDF 语料 → 文本/元数据/参考文献 → 模型抽概念（强制逐字�
 
 前置条件：DSH 桌面版（本插件在 `0.2.2-rc.5` 系列的包上验证）、一份带文本层的 PDF 语料、一条可用的模型通道（用你自己的 DSH 账号即可，也支持 OpenAI 兼容接口）。
 
-**从插件市场装（推荐）**：在 DSH 里打开市场搜「论文概念图」，或让助手执行：
+**从插件市场装（推荐）**：在 DSH 里打开插件市场搜「论文概念图」。收录是靠这个 GitHub 仓库（目录里的一个条目），所以市场页能直接跳到这里；装的时候用下面两种方式之一。
+
+**方式一：一条命令（要求 npm 上已有这个包）**
 
 ```bash
+npm view dsh-paper-graph version     # 有版本号输出才可用
 dsh plugin --profile <你的 profile> add dsh-paper-graph
 ```
 
-**从源码装**：
+> 说明：npm 包按版本发布，仓库被市场收录**不依赖**它。如果 `npm view` 报 `E404`，说明那一版还没发到 npm，用方式二。
+
+**方式二：从源码装（任何情况都能用）**
 
 ```bash
 git clone https://github.com/0sleepingdragon0/dsh-paper-graph.git
@@ -47,9 +52,9 @@ git clone https://github.com/0sleepingdragon0/dsh-paper-graph.git
 
 > 把 `D:\path\to\dsh-paper-graph\packages\dsh-paper-graph` 装成插件
 
-等价于调用 `plugin_manager` 的 `install_bundle`，target 填该目录的绝对路径。安装完成后**重启 DSH**（补丁里的预设行需要新进程才会被组合）。
+等价于调用 `plugin_manager` 的 `install_bundle`，target 填该目录的绝对路径（也可以直接指向 GitHub Release 里附带的 `.tgz`）。安装完成后**重启 DSH**（补丁里的预设行需要新进程才会被组合）。
 
-依赖（`unpdf`、`@deepseek-ai/schemastery`、`@deepseek-ai/cosmokit`）已经写在 `package.json` 的 `dependencies` 里，从 npm 安装时自动装好；从源码装（git clone）时它们也随包提交在 `packages/dsh-paper-graph/node_modules`，不需要再 `npm install`。
+依赖（`unpdf`、`@deepseek-ai/schemastery`、`@deepseek-ai/cosmokit`、`@standard-schema/spec`）写在 `package.json` 的 `dependencies` 里：从 npm 装时自动拉齐；从源码装（git clone）时它们也随包提交在 `packages/dsh-paper-graph/node_modules`，**不需要**再 `npm install`。
 
 重启后：
 
@@ -61,7 +66,7 @@ git clone https://github.com/0sleepingdragon0/dsh-paper-graph.git
 
 当前版本 **0.1.0**（见 [CHANGELOG](packages/dsh-paper-graph/CHANGELOG.md)）。面板右上角显示正在运行的版本号，点「设置 → 关于与更新」可以：
 
-- 检查 npm、GitHub Release、dsh-market 三个通道的最新版（三源取最大，只读公开接口）；
+- 检查 npm、GitHub Release、dsh-market 三个通道的最新版（三源取最大，只读公开接口；npm 上还没发布的那一版会被自动跳过，不算错误）；
 - 装了 dsh-market 时一键更新（交给它公开的 update API，返回操作 id），没装时给一条可复制的安装命令；
 - 后台每天静默检查一次（`update.check` 可关，`update.intervalHours` 可调）。
 

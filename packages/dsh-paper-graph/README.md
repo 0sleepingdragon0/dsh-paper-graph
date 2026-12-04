@@ -104,7 +104,7 @@
 
 - 后台每天静默检查一次（`update.check`、`update.intervalHours`），只读 npm registry、GitHub Releases、dsh-market 的公开接口；
 - 发现新版本时标题栏出现「· 有新版本」角标；
-- 更新方式二选一：dsh-market 在时一键更新（`POST /dsh-market/api/v1/updates`，拿到 `operationId`），否则复制 `dsh plugin --profile <你的 profile> add dsh-paper-graph@latest` 手动执行。
+- 更新方式二选一：dsh-market 在时一键更新（`POST /dsh-market/api/v1/updates`，拿到 `operationId`），否则复制安装命令手动执行——命令形如 `dsh plugin --profile <你的 profile> add dsh-paper-graph@latest`，要求该版本已在 npm 上；若还没发到 npm，就按仓库 README 的「方式二：从源码装」升级。
 
 它**不自己安装、不自动重启**：两个安装器同时写 profile 是配坏 profile 的经典原因。
 
