@@ -12,6 +12,22 @@ import path from 'node:path'
 
 const papersDir = await mkdtemp(path.join(tmpdir(), 'pg-route-'))
 
+// Version checks probe three public endpoints. Stub fetch before `apply` runs so
+// the service captures the stub, the test stays offline, and the result does not
+// drift with whatever npm shipped today.
+const STUB_VERSION = '0.2.0'
+globalThis.fetch = async (url) => {
+  const href = String(url)
+  if (href.includes('registry.npmjs.org')) {
+    return new Response(JSON.stringify({ version: STUB_VERSION, dist: { tarball: 'https://example.org/dsh-paper-graph-0.2.0.tgz' } }), { status: 200 })
+  }
+  if (href.includes('api.github.com')) {
+    return new Response(JSON.stringify({ tag_name: 'v0.1.5', html_url: 'https://example.org/release' }), { status: 200 })
+  }
+  // No dsh-market in this profile: every market call answers 404.
+  return new Response(JSON.stringify({ error: 'not found' }), { status: 404 })
+}
+
 const failures = []
 const check = (name, condition, detail) => {
   if (condition) console.log(`ok   ${name}`)
@@ -468,6 +484,31 @@ check('metadata-only paper is stored', stored?.status === 'metadata-only', store
 check('metadata-only paper keeps its source', stored?.sourceId === 'arxiv' && stored?.pageUrl === 'https://arxiv.org/abs/2401.00001', JSON.stringify({ sourceId: stored?.sourceId, pageUrl: stored?.pageUrl }))
 
 await rm(papersDir, { recursive: true, force: true })
+
+// ---- version + update routes ----
+// fetch is stubbed above, before `apply`, so the service already uses it.
+
+const versionGet = routes.find((route) => route.path === '/api/paper-graph/version')
+check('registers the version route', Boolean(versionGet), versionGet?.path)
+check('version route is GET only', versionGet?.methods?.join(',') === 'GET', versionGet?.methods?.join(','))
+const versionPayload = await (await versionGet.fetch(new Request('http://127.0.0.1/api/paper-graph/version?force=1'))).json()
+check('version route reports the running version', versionPayload.current === '0.1.0', versionPayload.current)
+check('version route picks the newest channel', versionPayload.latest === STUB_VERSION && versionPayload.channel === 'npm', JSON.stringify({ latest: versionPayload.latest, channel: versionPayload.channel }))
+check('version route reports an available update', versionPayload.hasUpdate === true, String(versionPayload.hasUpdate))
+check('version route reports the market as missing', versionPayload.market?.available === false, JSON.stringify(versionPayload.market))
+check('version route offers an install command', String(versionPayload.install?.command ?? '').includes('dsh plugin'), versionPayload.install?.command)
+const versionPut = await versionGet.fetch(new Request('http://127.0.0.1/api/paper-graph/version', { method: 'PUT' }))
+check('version route rejects other methods', versionPut.status === 405, String(versionPut.status))
+
+const updateRoute = routes.find((route) => route.path === '/api/paper-graph/update')
+check('registers one update route for GET and POST', updateRoute?.methods?.join(',') === 'GET,POST', updateRoute?.methods?.join(','))
+const updateInfo = await (await updateRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/update'))).json()
+check('update route reports the current version', updateInfo.current === '0.1.0' && updateInfo.hasUpdate === true, JSON.stringify({ current: updateInfo.current, hasUpdate: updateInfo.hasUpdate }))
+const updateFallback = await (await updateRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/update', { method: 'POST', body: '{}' }))).json()
+check('update falls back to a command without the market', updateFallback.ok === false && updateFallback.reason === 'market_unverified', JSON.stringify(updateFallback))
+check('update fallback carries a runnable command', String(updateFallback.install?.command ?? '').includes('dsh-paper-graph'), updateFallback.install?.command)
+const updatePut = await updateRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/update', { method: 'PUT', body: '{}' }))
+check('update route rejects other methods', updatePut.status === 405, String(updatePut.status))
 
 if (failures.length > 0) {
   console.log(`\n${failures.length} CHECK(S) FAILED`)

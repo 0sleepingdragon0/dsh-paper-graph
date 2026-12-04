@@ -14,11 +14,11 @@ PDF 语料 → 文本/元数据/参考文献 → 模型抽概念（强制逐字�
 
 导出到单文件 HTML 的星系图（离线可开，此图用的是 `samples/` 里 4 篇论文 + 76 个概念）：
 
-![导出的离线星系图（深色）](docs/screenshots/export-dark.png)
+![导出的离线星系图（深色）](packages/dsh-paper-graph/assets/screenshots/export-dark.png)
 
 浅色主题：
 
-![导出的离线星系图（浅色）](docs/screenshots/export-light.png)
+![导出的离线星系图（浅色）](packages/dsh-paper-graph/assets/screenshots/export-light.png)
 
 ## 它能做什么
 
@@ -31,23 +31,41 @@ PDF 语料 → 文本/元数据/参考文献 → 模型抽概念（强制逐字�
 
 前置条件：DSH 桌面版（本插件在 `0.2.2-rc.5` 系列的包上验证）、一份带文本层的 PDF 语料、一条可用的模型通道（用你自己的 DSH 账号即可，也支持 OpenAI 兼容接口）。
 
+**从插件市场装（推荐）**：在 DSH 里打开市场搜「论文概念图」，或让助手执行：
+
+```bash
+dsh plugin --profile <你的 profile> add dsh-paper-graph
+```
+
+**从源码装**：
+
 ```bash
 git clone https://github.com/0sleepingdragon0/dsh-paper-graph.git
 ```
 
-然后在 DSH 的会话里让助手安装 **`plugin` 子目录**（不是仓库根目录）：
+然后在 DSH 的会话里让助手安装 **`packages/dsh-paper-graph` 子目录**（不是仓库根目录）：
 
-> 把 `D:\path\to\dsh-paper-graph\plugin` 装成插件
+> 把 `D:\path\to\dsh-paper-graph\packages\dsh-paper-graph` 装成插件
 
 等价于调用 `plugin_manager` 的 `install_bundle`，target 填该目录的绝对路径。安装完成后**重启 DSH**（补丁里的预设行需要新进程才会被组合）。
 
-依赖已经随包提交在 `plugin/node_modules` 里（Electron 只在安装目录内解析模块），不需要 `npm install`。
+依赖（`unpdf`、`@deepseek-ai/schemastery`、`@deepseek-ai/cosmokit`）已经写在 `package.json` 的 `dependencies` 里，从 npm 安装时自动装好；从源码装（git clone）时它们也随包提交在 `packages/dsh-paper-graph/node_modules`，不需要再 `npm install`。
 
 重启后：
 
 1. 新建会话 → 预设选「**论文阅读**」；
 2. 说「把 `D:\我的论文` 建成图」；
 3. 侧边栏左下的「**论文概念图**」随时打开整页面板（所有预设模式下都在）。
+
+## 版本与更新
+
+当前版本 **0.1.0**（见 [CHANGELOG](packages/dsh-paper-graph/CHANGELOG.md)）。面板右上角显示正在运行的版本号，点「设置 → 关于与更新」可以：
+
+- 检查 npm、GitHub Release、dsh-market 三个通道的最新版（三源取最大，只读公开接口）；
+- 装了 dsh-market 时一键更新（交给它公开的 update API，返回操作 id），没装时给一条可复制的安装命令；
+- 后台每天静默检查一次（`update.check` 可关，`update.intervalHours` 可调）。
+
+它**不会**自己安装、也不会自动重启 DSH：升级后需要你手动重启，版本号才会变。
 
 ## 第一次使用
 
@@ -94,36 +112,42 @@ git clone https://github.com/0sleepingdragon0/dsh-paper-graph.git
 
 设置页搜「论文概念图」（entry `dsh-paper-graph`）：`indexPaths`、`llmSource`（`host` / `api`）、`concepts.min|max`、`matchThreshold`、`storage`、`llm.concurrency` 等。API 密钥写在 DSH 凭据记录 `dsh-paper-graph/llm`，页面只显示掩码。
 
-完整配置项、面板细节、踩坑记录见 [plugin/README.md](plugin/README.md) 与 [plugin/docs/DETAIL.md](plugin/docs/DETAIL.md)。
+完整配置项、面板细节、踩坑记录见 [packages/dsh-paper-graph/README.md](packages/dsh-paper-graph/README.md) 与 [packages/dsh-paper-graph/docs/DETAIL.md](packages/dsh-paper-graph/docs/DETAIL.md)。
 
 ## 数据与隐私
 
 - 数据存在 `%DSH_HOME%\storages\paper_graph\`（默认 `C:\Users\<你>\.dsh\storages\paper_graph`），一条记录一个 JSON 文件。
-- 只读本地 PDF，**不上传 PDF 本身**，也不联网抓论文；但**论文正文文本会发给你配置的模型**（host 通道＝你登录的账号；`api` 模式＝你填的接口）。
+- 默认只读本地 PDF：**不上传 PDF 本身**；只有你在面板里主动「检索站点」时才联网（arXiv / OpenAlex / Crossref 的公开接口）。
+- **论文正文文本会发给你配置的模型**（host 通道＝你登录的账号；`api` 模式＝你填的接口）。
 - 扫描件（无文本层）会被标成 `no-text-layer` 跳过，不做 OCR。
 - `papergraph_reset` 只清图谱记录，不动你的 PDF。
 
 ## 仓库结构
 
 ```
-plugin/          插件本体（bundle 根目录，安装时指向它）
-  index.js         宿主实例（存储 + 服务）与工具实例（预设作用域）
-  src/             索引流水线、抽取、图查询、存储、设置、面板数据
-  client-src/      面板源码，由 scripts/build-client.mjs 拼成 client.js
-  assets/          离线渲染库与演示图谱快照
-  scripts/         6 个自测脚本 + 构建脚本
-samples/         4 篇样例论文（.gitignore 未收录，仅本地）
+packages/dsh-paper-graph/   插件本体（bundle 根目录，安装时指向它；也是 npm 包根）
+  index.js                   宿主实例（存储 + 服务 + 路由）与工具实例（预设作用域）
+  src/                       索引流水线、抽取、图查询、存储、设置、站点适配器、面板数据
+  client-src/                面板源码，由 scripts/build-client.mjs 拼成 client.js
+  assets/                    离线渲染库、演示图谱快照、图标与截图
+  scripts/                   自测脚本 + 构建脚本
+  CHANGELOG.md               版本记录
+  screenshots.json           市场详情页截图清单
+docs/                        设计文档（含站点接入方案）
+samples/                     4 篇样例论文（.gitignore 未收录，仅本地）
 ```
 
-开发自测（在 `plugin/` 下）：
+开发自测（在 `packages/dsh-paper-graph/` 下）：
 
 ```bash
-node scripts/build-client.mjs     # 面板产物
-node scripts/test-client.mjs      # 客户端：locale、布局、注册
-node scripts/test-route.mjs       # 宿主路由：图 / 演示 / 设置 / 上传
-node scripts/test-pipeline.mjs    # 桩模型跑通 索引→查询→路径→导出→重置
-node scripts/test-offline.mjs     # 无模型/断网时的降级
-node scripts/test-roles.mjs       # 双实例角色隔离
+node scripts/build-client.mjs      # 面板产物
+node scripts/test-client.mjs       # 客户端：locale、布局、注册
+node scripts/test-route.mjs        # 宿主路由：图 / 演示 / 设置 / 上传 / 站点 / 版本
+node scripts/test-pipeline.mjs     # 桩模型跑通 索引→查询→路径→导出→重置
+node scripts/test-offline.mjs      # 无模型/断网时的降级
+node scripts/test-roles.mjs        # 双实例角色隔离
+node scripts/test-sources.mjs      # 站点解析、限流、导入
+node scripts/test-sources-live.mjs # 真实联网（arxiv / openalex / crossref）
 ```
 
 ## 许可

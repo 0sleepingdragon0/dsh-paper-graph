@@ -233,6 +233,32 @@ const DICT = {
     'settings.coming.title': '更多设置',
     'settings.coming.body': '在这里继续加：导出默认值、存储后端、预设可见性。论文链接（URL）摄入也排在这里，见插件文档的「后续规划」。',
     'action.searchSource': '检索站点',
+    'settings.about.title': '关于与更新',
+    'about.subtitle': '版本与升级',
+    'about.loading': '正在读取版本…',
+    'about.current': '当前版本',
+    'about.latest': '最新版本',
+    'about.channel': '更新通道',
+    'about.checkedAt': '上次检查',
+    'about.unknown': '未知',
+    'about.never': '还没检查过',
+    'about.check': '检查更新',
+    'about.checking': '检查中…',
+    'about.update': '立即更新',
+    'about.updating': '正在交给市场…',
+    'about.upToDate': '已是最新。',
+    'about.available': '发现新版本 {version}。',
+    'about.marketMissing': '没检测到 dsh-market，可以复制下面的命令手动更新。',
+    'about.marketReady': '已检测到 dsh-market，可以直接一键更新。',
+    'about.copy': '复制命令',
+    'about.copied': '已复制',
+    'about.copyFailed': '复制失败，请手动选中命令。',
+    'about.badge': '· 有新版本',
+    'about.submitted': '已交给市场更新（操作 {id}），完成后需要重启 DSH。',
+    'about.failed': '更新没有开始：{message}',
+    'about.error': '检查失败：{message}',
+    'about.restart': '更新不会自动重启 DSH；安装完成后请手动重启再回到这里看版本号。',
+    'about.manualHint': '在终端执行（把 <你的 profile> 换成实际名字，例如 desktop）：',
     'sites.title': '站点接入',
     'sites.desc': '开启站点后可在「检索站点」里搜索并直接导入。只走各站公开接口，密钥只存在本机凭据里，不会出现在配置或日志中。',
     'sites.loading': '正在读取站点设置…',
@@ -423,6 +449,32 @@ const DICT = {
     'settings.coming.title': 'More settings',
     'settings.coming.body': 'Coming here later: export defaults, storage backend, preset visibility — plus paper-URL ingestion, tracked in the plugin docs.',
     'action.searchSource': 'Search sites',
+    'settings.about.title': 'About & updates',
+    'about.subtitle': 'Version',
+    'about.loading': 'Reading version…',
+    'about.current': 'Current',
+    'about.latest': 'Latest',
+    'about.channel': 'Channel',
+    'about.checkedAt': 'Last checked',
+    'about.unknown': 'unknown',
+    'about.never': 'never',
+    'about.check': 'Check for updates',
+    'about.checking': 'Checking…',
+    'about.update': 'Update now',
+    'about.updating': 'Handing to the market…',
+    'about.upToDate': 'Already up to date.',
+    'about.available': 'Version {version} is available.',
+    'about.marketMissing': 'dsh-market was not detected. Copy the command below to update manually.',
+    'about.marketReady': 'dsh-market is available: update in one click.',
+    'about.copy': 'Copy command',
+    'about.copied': 'Copied',
+    'about.copyFailed': 'Copy failed — select the command manually.',
+    'about.badge': '· update',
+    'about.submitted': 'Handed to the market (operation {id}). Restart DSH when it finishes.',
+    'about.failed': 'Update did not start: {message}',
+    'about.error': 'Check failed: {message}',
+    'about.restart': 'Updates never restart DSH for you: restart manually, then come back to see the new version.',
+    'about.manualHint': 'Run this in a terminal (replace <your profile>, e.g. desktop):',
     'sites.title': 'Source sites',
     'sites.desc': 'Enable a site, then search and import from it in “Search sites”. Only each site\'s public API is used; keys stay in local credentials, never in config or logs.',
     'sites.loading': 'Reading site settings…',
@@ -1748,6 +1800,232 @@ function ImportReport({ t, report, jobs }) {
   )
 }
 
+/* ---- 36-version-ui.js ---- */
+/**
+ * "About & updates" card for the settings rail.
+ *
+ * It shows the version this profile is actually running, asks the host for the
+ * newest published version, and — when dsh-market is installed — hands the
+ * install over to its public update API. Without the market it prints the one
+ * command that does the same thing, because this plugin must never run a
+ * package manager against the profile it lives in.
+ */
+
+const VERSION_URL = '/api/paper-graph/version'
+const UPDATE_URL = '/api/paper-graph/update'
+
+function versionRowStyle() {
+  return { display: 'flex', gap: 8, fontSize: 12, lineHeight: 1.6, alignItems: 'baseline' }
+}
+
+function versionLabelStyle() {
+  return { flex: '0 0 84px', color: 'var(--dsw-alias-label-caption)' }
+}
+
+function versionValueStyle() {
+  return { flex: '1 1 auto', color: 'var(--dsw-alias-label-primary)', wordBreak: 'break-all' }
+}
+
+function VersionButton({ children, onClick, disabled, primary }) {
+  return React.createElement(
+    'button',
+    {
+      type: 'button',
+      onClick,
+      disabled,
+      style: {
+        padding: '5px 12px',
+        fontSize: 12,
+        borderRadius: 6,
+        border: `1px solid ${primary ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l2)'}`,
+        background: 'transparent',
+        color: 'var(--dsw-alias-label-primary)',
+        fontWeight: primary ? 600 : 400,
+        cursor: disabled ? 'default' : 'pointer',
+        opacity: disabled ? 0.5 : 1,
+      },
+    },
+    children,
+  )
+}
+
+function copyText(text) {
+  const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+  if (clipboard?.writeText) return clipboard.writeText(text)
+  return new Promise((resolve, reject) => {
+    try {
+      const area = document.createElement('textarea')
+      area.value = text
+      area.style.position = 'fixed'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      const ok = document.execCommand('copy')
+      document.body.removeChild(area)
+      if (ok) resolve()
+      else reject(new Error('copy rejected'))
+    } catch (error) {
+      reject(error)
+    }
+  })
+}
+
+function VersionSettingsSection({ t, onChecked }) {
+  const [info, setInfo] = React.useState(null)
+  const [loading, setLoading] = React.useState(true)
+  const [checking, setChecking] = React.useState(false)
+  const [updating, setUpdating] = React.useState(false)
+  const [error, setError] = React.useState(null)
+  const [notice, setNotice] = React.useState(null)
+  const [copied, setCopied] = React.useState(false)
+
+  const apply = React.useCallback(
+    (payload) => {
+      setInfo(payload)
+      if (onChecked) onChecked(payload)
+    },
+    [onChecked],
+  )
+
+  React.useEffect(() => {
+    let cancelled = false
+    const run = async () => {
+      try {
+        const response = await fetch(VERSION_URL, { headers: { accept: 'application/json' } })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const payload = await response.json()
+        if (payload?.error) throw new Error(payload.error)
+        if (!cancelled) apply(payload)
+      } catch (cause) {
+        if (!cancelled) setError(cause?.message ?? String(cause))
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+    }
+  }, [apply])
+
+  const check = async (force) => {
+    setChecking(true)
+    setError(null)
+    try {
+      const response = await fetch(`${VERSION_URL}${force ? '?force=1' : ''}`, {
+        headers: { accept: 'application/json' },
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const payload = await response.json()
+      if (payload?.error) throw new Error(payload.error)
+      apply(payload)
+      setNotice(payload?.hasUpdate ? t('about.available', { version: payload.latest ?? '' }) : t('about.upToDate'))
+    } catch (cause) {
+      setError(cause?.message ?? String(cause))
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  const update = async () => {
+    setUpdating(true)
+    setError(null)
+    try {
+      const response = await fetch(UPDATE_URL, {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+      const payload = await response.json().catch(() => null)
+      if (!response.ok) throw new Error(payload?.error ?? `HTTP ${response.status}`)
+      if (payload?.ok) {
+        setNotice(t('about.submitted', { id: payload.operationId ?? '—' }))
+      } else {
+        setNotice(payload?.message ?? t('about.failed', { message: payload?.reason ?? '' }))
+      }
+    } catch (cause) {
+      setError(cause?.message ?? String(cause))
+    } finally {
+      setUpdating(false)
+    }
+  }
+
+  const copyCommand = async () => {
+    const command = info?.install?.command
+    if (!command) return
+    try {
+      await copyText(command)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setError(t('about.copyFailed'))
+    }
+  }
+
+  if (loading) {
+    return h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-caption)' } }, t('about.loading'))
+  }
+
+  const market = info?.market ?? {}
+  const hasUpdate = Boolean(info?.hasUpdate)
+  const latestText = info?.latest ? `v${info.latest}` : t('about.unknown')
+  const currentText = info?.current ? `v${info.current}` : t('about.unknown')
+  const checkedText = info?.checkedAt ? info.checkedAt.replace('T', ' ').replace(/\.\d+Z$/, 'Z') : t('about.never')
+
+  return h(
+    'div',
+    { style: { display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12 } },
+    h('div', { style: { color: 'var(--dsw-alias-label-caption)', lineHeight: 1.65 } }, t('settings.about.desc')),
+    h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: 2 } },
+      h('div', { style: versionRowStyle() }, h('span', { style: versionLabelStyle() }, t('about.current')), h('span', { style: versionValueStyle() }, currentText)),
+      h(
+        'div',
+        { style: versionRowStyle() },
+        h('span', { style: versionLabelStyle() }, t('about.latest')),
+        h(
+          'span',
+          { style: { ...versionValueStyle(), color: hasUpdate ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-primary)', fontWeight: hasUpdate ? 600 : 400 } },
+          latestText,
+        ),
+      ),
+      h('div', { style: versionRowStyle() }, h('span', { style: versionLabelStyle() }, t('about.channel')), h('span', { style: versionValueStyle() }, info?.channel ? String(info.channel) : t('about.unknown'))),
+      h('div', { style: versionRowStyle() }, h('span', { style: versionLabelStyle() }, t('about.checkedAt')), h('span', { style: versionValueStyle() }, checkedText)),
+    ),
+    h(
+      'div',
+      { style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' } },
+      h(VersionButton, { onClick: () => void check(true), disabled: checking }, checking ? t('about.checking') : t('about.check')),
+      hasUpdate
+        ? h(
+            VersionButton,
+            { onClick: () => void update(), disabled: updating, primary: true },
+            updating ? t('about.updating') : market.available === false ? t('about.copy') : t('about.update'),
+          )
+        : null,
+      hasUpdate && market.available === false
+        ? h(VersionButton, { onClick: () => void copyCommand() }, copied ? t('about.copied') : t('about.copy'))
+        : null,
+    ),
+    notice ? h('div', { style: { color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.6 } }, notice) : null,
+    error ? h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', lineHeight: 1.6 } }, t('about.error', { message: error })) : null,
+    market.available === false
+      ? h(
+          'div',
+          { style: { color: 'var(--dsw-alias-label-caption)', lineHeight: 1.65 } },
+          t('about.marketMissing'),
+          h(
+            'div',
+            { style: { marginTop: 4, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 11, color: 'var(--dsw-alias-label-secondary)', wordBreak: 'break-all' } },
+            info?.install?.command ?? 'dsh plugin --profile <你的 profile> add dsh-paper-graph@latest',
+          ),
+        )
+      : h('div', { style: { color: 'var(--dsw-alias-label-caption)', lineHeight: 1.65 } }, t('about.marketReady')),
+    h('div', { style: { color: 'var(--dsw-alias-label-caption)', lineHeight: 1.65 } }, t('about.restart')),
+  )
+}
+
 /* ---- 40-panel.js ---- */
 /** Small presentational helpers shared by the panel panes. */
 function Chip(props) {
@@ -2471,7 +2749,7 @@ function DirectoriesSettingsSection({ t }) {
   )
 }
 
-function SettingsPane({ t, routes }) {
+function SettingsPane({ t, routes, onVersion }) {
   const [open, setOpen] = React.useState('api')
   const toggle = (id) => setOpen((current) => (current === id ? null : id))
   return h(
@@ -2504,6 +2782,16 @@ function SettingsPane({ t, routes }) {
         onToggle: () => toggle('sites'),
       },
       h(SitesSettingsSection, { t }),
+    ),
+    h(
+      SettingsSection,
+      {
+        title: t('settings.about.title'),
+        subtitle: t('about.subtitle'),
+        open: open === 'about',
+        onToggle: () => toggle('about'),
+      },
+      h(VersionSettingsSection, { t, onChecked: onVersion }),
     ),
     h(
       SettingsSection,
@@ -3237,6 +3525,8 @@ function PaperGraphPanel(props) {
   const [importOpen, setImportOpen] = React.useState(false)
   const [addOpen, setAddOpen] = React.useState(false)
   const [sourceOpen, setSourceOpen] = React.useState(false)
+  /** { current, latest, hasUpdate } from /api/paper-graph/version, for the header chip. */
+  const [versionInfo, setVersionInfo] = React.useState(null)
   const [filters, setFilters] = React.useState({
     minBound: 0,
     maxBound: 0,
@@ -3246,6 +3536,26 @@ function PaperGraphPanel(props) {
     neighborsOnly: false,
   })
   const abortRef = React.useRef(null)
+
+  // One quiet version probe on open: it must never block or break the panel, so
+  // every failure path just leaves the chip hidden.
+  React.useEffect(() => {
+    let cancelled = false
+    const run = async () => {
+      try {
+        const response = await fetch('/api/paper-graph/version', { headers: { accept: 'application/json' } })
+        if (!response.ok) return
+        const payload = await response.json()
+        if (!cancelled && payload && !payload.error) setVersionInfo(payload)
+      } catch {
+        // offline or not installed: no chip, no noise
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const applyPayload = React.useCallback((payload) => {
     setData(payload)
@@ -3506,6 +3816,26 @@ function PaperGraphPanel(props) {
             ),
           )
         : null,
+      h(
+        'span',
+        {
+          title: versionInfo?.hasUpdate ? t('about.badge') : t('about.current'),
+          style: {
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            padding: '2px 8px',
+            fontSize: 11,
+            borderRadius: 999,
+            border: '1px solid var(--dsw-alias-border-l1)',
+            color: versionInfo?.hasUpdate ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-caption)',
+            fontWeight: versionInfo?.hasUpdate ? 600 : 400,
+            whiteSpace: 'nowrap',
+          },
+        },
+        versionInfo?.current ? `v${versionInfo.current}` : 'v—',
+        versionInfo?.hasUpdate ? t('about.badge') : null,
+      ),
       h(IconButton, { onClick: () => setPane('settings'), title: t('settings.open'), active: pane === 'settings' }, t('settings.open')),
       h(IconButton, { onClick: () => void load(), title: t('panel.refresh') }, t('panel.refresh')),
     ),
@@ -3534,7 +3864,7 @@ function PaperGraphPanel(props) {
       ? h(
           'div',
           { style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', padding: '16px 18px', display: 'flex', justifyContent: 'center' } },
-          h('div', { style: { width: '100%', maxWidth: 560 } }, h(SettingsPane, { t, routes: data?.meta?.routes })),
+          h('div', { style: { width: '100%', maxWidth: 560 } }, h(SettingsPane, { t, routes: data?.meta?.routes, onVersion: setVersionInfo })),
         )
       : loading && !data
       ? h(

@@ -9,7 +9,7 @@ PDF 进，图出来：回答「这个概念是谁定义的、谁改进过、顺�
 ## 结构
 
 ```
-plugin/
+packages/dsh-paper-graph/
   index.js                 宿主实例（存储 + 服务）与工具实例（预设作用域）
   cordis.patch.yml         宿主行 + 「论文阅读」预设行
   src/
@@ -26,6 +26,7 @@ plugin/
     panel-data.js          面板/演示图的统一 payload（buildPanelPayload）
     settings.js            设置读写（凭据记录 + 插件配置）
     intake.js              新增论文：校验、落盘、去重、后台索引任务
+    version.js             版本发现（npm / GitHub / dsh-market）与更新交接
     source-settings.js     站点开关/密钥/上限（凭据记录 + 插件配置）
     import.js              站点检索结果 → 下载 PDF 或写 metadata-only 记录
     sources/               站点适配器
@@ -131,6 +132,15 @@ plugin/
 - **开关实时性**：hub 每次读 `sourceSettings.enabledIds()`，面板里改开关或条数立刻生效，不需要重载插件。
 - **密钥**：站点密钥存凭据记录 `dsh-paper-graph/sources` 的 `payload.secrets['<adapterId>.<fieldKey>']`，`read()` 只回 `sk-***1234` 形式的掩码。
 
+### 版本与自动更新（`src/version.js`）
+
+- **三个只读来源**：npm（`registry.npmjs.org/dsh-paper-graph/latest`）、GitHub Release（`api.github.com/repos/<repo>/releases/latest`，取 `tag_name` 去掉 `v`）、dsh-market（`/dsh-market/api/v1/capabilities` → 确认 `schema === 'dsh-market/update-api/v1'` → `/updates/summary` 里找同名包的 `latestVersion`）。三源并发，取解析成功的最大版本；结果缓存 5 分钟，`?force=1` 绕过。
+- **`marketOrigin` 的坑**：留空＝同源，代码把 `origin` 归一成空串再拼 `/dsh-market/api/v1`；写 `/dsh-market` 会拼成 `/dsh-market/dsh-market/api/...`。
+- **更新交接**：`POST /dsh-market/api/v1/updates`，body `{packageName, force}`，返回 `operationId`；市场不可用 / 版本太旧没有 `features.update` 时返回 `{ok:false, reason:'market_unverified', install:{command}}`，所以面板永远有兜底路径。**本插件不执行包管理器**——两个安装器同时写 profile 会互相踩。
+- **后台检查**：`start()` 在 8 秒后首次运行（避开启动高峰），之后按 `update.intervalHours`（1–168，默认 24）跑；定时器 `unref()`，失败只写 `logger.debug`；`update.check=false` 完全不跑。
+- **路由**：`GET /api/paper-graph/version`（含 `?force=1`）与 `GET/POST /api/paper-graph/update`，都进 `routeStatus`（面板设置栏能显示「接口注册失败」）。
+- **发布**：`package.json` 的 `version` + `CHANGELOG.md` 是唯一事实来源；发版流程是改版本 → 写 CHANGELOG → `npm publish` → 打 `vX.Y.Z` tag 推 Release。市场条目只声明 `icon`（`assets/icon-180.png`，栅格）与 `screenshots.json`（1–8 张，相对该文件）。
+
 ## 失败与降级
 
 | 情况 | 行为 |
@@ -145,6 +155,8 @@ plugin/
 | 站点返回的不是 PDF | 丢弃并报错（常见于被重定向到登录页） |
 | 站点结果没有全文 | 建 `metadata-only` 节点，不带概念，面板标注「只拿到元数据」 |
 | 未启用站点 / 空查询 | 400 `NOT_ENABLED` / `BAD_QUERY` |
+| 版本检查失败（离线 / 被墙） | 面板显示「未知」，不影响任何功能；后台检查静默 |
+| dsh-market 不在 / 版本太旧 | 更新按钮降级为「复制命令」，不尝试私有路由 |
 
 ## 已知限制
 

@@ -11,7 +11,7 @@ import {
 } from '../src/pdf.js'
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
-const samplesDir = process.env.PAPER_GRAPH_SAMPLES ?? path.resolve(scriptDir, '../../samples')
+const samplesDir = process.env.PAPER_GRAPH_SAMPLES ?? path.resolve(scriptDir, '../../../samples')
 const samples = ['attention.pdf', 'bert.pdf', 'gpt3.pdf', 'resnet.pdf']
 
 const failures = []

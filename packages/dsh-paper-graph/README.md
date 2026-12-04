@@ -95,7 +95,18 @@
 - **API 导入**：接入任意 OpenAI 兼容接口。选「自定义接口」→ 填地址、模型名、API Key → 保存。密钥写进 DSH 凭据记录 `dsh-paper-graph/llm`（页面只显示 `sk-***abcd` 掩码），地址与模型同时写入插件配置，重启后仍生效；「清除密钥」只删密钥、保留地址。
 - **论文目录**：一行一个目录，决定「新增论文」与「检索站点」能把文件放进哪里，也是不带 `path` 调用 `papergraph_index` 时扫描的目录。
 - **站点接入**：四个站点的开关、各自的密钥（如 Semantic Scholar 的 API key）、联系邮箱（OpenAlex / Crossref 的礼貌池）、每次检索条数与每日导入上限。开关与上限立刻生效，不用重启。
+- **关于与更新**：当前版本、最新版本、更新通道、上次检查时间；「检查更新」会同时问 npm、GitHub Release 与 dsh-market，三源取最大；装了 dsh-market 时「立即更新」交给它的公开 update API，没装时显示一条可复制的安装命令。
 - 更多设置（导出默认值、存储后端、预设可见性等）留了位置，后续加。
+
+## 版本与更新
+
+版本号在 `package.json`（当前 **0.1.0**），每次发版同时更新 `CHANGELOG.md`。面板「设置 → 关于与更新」读的就是这两处：
+
+- 后台每天静默检查一次（`update.check`、`update.intervalHours`），只读 npm registry、GitHub Releases、dsh-market 的公开接口；
+- 发现新版本时标题栏出现「· 有新版本」角标；
+- 更新方式二选一：dsh-market 在时一键更新（`POST /dsh-market/api/v1/updates`，拿到 `operationId`），否则复制 `dsh plugin --profile <你的 profile> add dsh-paper-graph@latest` 手动执行。
+
+它**不自己安装、不自动重启**：两个安装器同时写 profile 是配坏 profile 的经典原因。
 
 ## 自测
 
@@ -123,6 +134,7 @@ node scripts/check-queries.mjs   # 对已有图跑 12 条模糊查询（需先�
 - `llm.concurrency`：同时处理的论文数（默认 2）。
 - `availableInAllPresets`：调试开关，打开后所有模式都能看到工具（默认关闭，只在「论文阅读」模式出现）。
 - `sources.enabled` / `sources.mailto` / `sources.searchLimit` / `sources.dailyImportLimit` / `sources.cacheTtlMs`：站点接入的默认值，面板里改会写回这里。
+- `update.check` / `update.intervalHours` / `update.registryUrl` / `update.marketOrigin` / `update.repo`：版本检查；`marketOrigin` 留空＝同源（推荐），跨源时才填 `https://…`。把 `check` 设成 `false` 就完全不联网检查。
 
 ## 数据放在哪
 

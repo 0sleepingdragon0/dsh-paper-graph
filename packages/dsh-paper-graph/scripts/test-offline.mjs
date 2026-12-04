@@ -2,12 +2,13 @@
 // 用法：node scripts/test-offline.mjs [samplesDir]
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { resolveConfig } from '../src/config.js'
 import { openStore } from '../src/storage.js'
 import { registerTools } from '../src/tools.js'
 
-const samplesDir = process.argv[2] ?? 'D:/DSH-Paper-Graph/samples'
+const samplesDir = process.argv[2] ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../../samples')
 const home = await mkdtemp(join(tmpdir(), 'paper-graph-offline-'))
 process.env.DSH_HOME = home
 

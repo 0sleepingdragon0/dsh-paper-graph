@@ -1,5 +1,5 @@
 // 直接对已建好的本地图跑一批概念查询，检查「命中/未命中」是否符合预期。
-// 用法：node plugin/scripts/check-queries.mjs
+// 用法：node packages/dsh-paper-graph/scripts/check-queries.mjs
 import { resolveConfig } from '../src/config.js'
 import { openStore } from '../src/storage.js'
 import { buildGraph, findConcept, graphStats } from '../src/graph.js'

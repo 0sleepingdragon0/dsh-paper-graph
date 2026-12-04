@@ -1,0 +1,65 @@
+{
+  "name": "dsh-paper-graph",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Turns a local PDF corpus into a queryable paper–concept graph and exports an offline galaxy map.",
+  "license": "MIT",
+  "author": "0sleepingdragon0",
+  "homepage": "https://github.com/0sleepingdragon0/dsh-paper-graph",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/0sleepingdragon0/dsh-paper-graph.git",
+    "directory": "packages/dsh-paper-graph"
+  },
+  "bugs": {
+    "url": "https://github.com/0sleepingdragon0/dsh-paper-graph/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "dsh-bundle",
+    "papers",
+    "knowledge-graph",
+    "arxiv",
+    "pdf"
+  ],
+  "icon": "icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "assets",
+    "locale",
+    "icon.svg",
+    "screenshots.json",
+    "CHANGELOG.md",
+    "docs",
+    "README.md",
+    "cordis.patch.yml",
+    "node_modules"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@deepseek-ai/cosmokit": "^1.8.6",
+    "@deepseek-ai/schemastery": "^3.18.5",
+    "@standard-schema/spec": "^1.1.0",
+    "unpdf": "^2.2.3"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

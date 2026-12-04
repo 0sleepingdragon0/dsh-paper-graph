@@ -2,7 +2,7 @@
 
 > 状态：**待确认**（确认后进入 M1）
 > 目标读者：本仓库维护者
-> 相关文档：[DETAIL.md](../plugin/docs/DETAIL.md) · [README](../README.md)
+> 相关文档：[DETAIL.md](../packages/dsh-paper-graph/docs/DETAIL.md) · [README](../README.md)
 
 ## 1. 背景与已定决策
 
@@ -38,10 +38,10 @@
 
 ## 3. 站点适配器（核心抽象）
 
-新增 `plugin/src/sources/`：
+新增 `packages/dsh-paper-graph/src/sources/`：
 
 ```
-plugin/src/sources/
+packages/dsh-paper-graph/src/sources/
   index.js         注册表：list() / get(id) / 按配置过滤启用项
   http.js          统一请求层：超时、UA、重试、每站点串行节流、结果缓存
   types.js         JSDoc 类型（SearchQuery / SearchResult / SourceAdapter）
@@ -89,7 +89,7 @@ plugin/src/sources/
  */
 ```
 
-统一错误码（`plugin/src/sources/http.js` 抛，路由翻成 HTTP 状态）：
+统一错误码（`packages/dsh-paper-graph/src/sources/http.js` 抛，路由翻成 HTTP 状态）：
 
 | 码 | 含义 | HTTP |
 | --- | --- | --- |
@@ -154,7 +154,7 @@ OpenAlex 的 `open_access.oa_url` 若指向仓库页而不是 PDF，导入时按
 | GET | `/api/paper-graph/search` | `source`、`q`、`limit` → 统一结果 |
 | POST | `/api/paper-graph/import` | 导入选中条目，返回 job 与逐条状态 |
 
-配置项（并入 `plugin/src/config.js` 的 `sources` 节）：
+配置项（并入 `packages/dsh-paper-graph/src/config.js` 的 `sources` 节）：
 
 ```js
 sources: {

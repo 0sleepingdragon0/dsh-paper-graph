@@ -13,6 +13,7 @@ import { createIntake } from './src/intake.js'
 import { indexCorpus } from './src/indexer.js'
 import { openStore } from './src/storage.js'
 import { registerTools } from './src/tools.js'
+import { createVersionService } from './src/version.js'
 
 /** Public plugin name; the bundle row id and this name shape the entry id. */
 export const name = 'paper-graph'
@@ -31,6 +32,8 @@ const routeStatus = {
   sources: 'pending',
   search: 'pending',
   import: 'pending',
+  version: 'pending',
+  update: 'pending',
   errors: [],
 }
 
@@ -152,6 +155,29 @@ export const Config = Schema.object({
       cacheTtlMs: 300000,
     })
     .description('外部论文站点接入设置。'),
+  update: Schema.object({
+    check: Schema.boolean()
+      .default(true)
+      .description('每天在后台静默检查一次新版本（只检查、不安装，可在面板里关掉）。'),
+    intervalHours: Schema.number().min(1).max(168).default(24).description('后台检查的间隔（小时）。'),
+    registryUrl: Schema.string()
+      .default('https://registry.npmjs.org')
+      .description('npm 注册表地址（用于读取最新版本号）。'),
+    marketOrigin: Schema.string()
+      .default('')
+      .description('dsh-market 所在源；留空表示同源（推荐），跨源时才需要写 https://…。'),
+    repo: Schema.string()
+      .default('0sleepingdragon0/dsh-paper-graph')
+      .description('GitHub 仓库（owner/name），用于读取最新 Release。'),
+  })
+    .default({
+      check: true,
+      intervalHours: 24,
+      registryUrl: 'https://registry.npmjs.org',
+      marketOrigin: '',
+      repo: '0sleepingdragon0/dsh-paper-graph',
+    })
+    .description('版本检查与更新设置。'),
   selfTest: Schema.boolean().default(false).description('注册 papergraph_selftest 诊断工具（排查环境用）。'),
 })
 
@@ -216,12 +242,25 @@ function applyHost(ctx, config) {
   })
   const intake = createIntake({ ctx, config, runtime, settings, logger: ctx.logger, indexCorpus })
   const importer = createImporter({ ctx, config, runtime, settings, intake, hub, logger: ctx.logger })
+  const versionService = createVersionService({
+    ctx,
+    config,
+    registryUrl: config.update?.registryUrl,
+    repo: config.update?.repo,
+    marketOrigin: config.update?.marketOrigin,
+    logger: ctx.logger,
+  })
+  ctx.effect(() => () => versionService.stop())
 
   registerPanelRoute(ctx, config, runtime)
   registerSettingsRoute(ctx, config, settings)
   registerDemoRoute(ctx)
   registerIntakeRoutes(ctx, runtime, intake)
   registerSourceRoutes(ctx, sourceSettings, hub, importer)
+  registerVersionRoutes(ctx, versionService)
+  // Daily, silent, and disabled by config: it only warms the cache the panel
+  // reads, so a network failure can never surface as an error in the UI.
+  versionService.start()
 
   if (config.availableInAllPresets) {
     api.mountTools(ctx)
@@ -551,7 +590,83 @@ function registerSourceRoutes(ctx, sourceSettings, hub, importer) {
   })
 }
 
-function registerSelfTest(ctx, config, runtime) {  ctx.tools.register({
+/**
+ * Version + update surface. Both are read-only unless the user presses the
+ * update button, and the update itself is delegated to dsh-market: this plugin
+ * never runs a package manager against the profile it lives in.
+ */
+function registerVersionRoutes(ctx, versionService) {
+  ctx.inject(['connection'], (connectionCtx) => {
+    const connection = connectionCtx.get('connection')
+    if (!connection?.fetch?.register) {
+      recordRouteStatus('version', 'connection 服务不可用')
+      recordRouteStatus('update', 'connection 服务不可用')
+      return
+    }
+
+    registerFetchRoute(connection, 'version', {
+      path: '/api/paper-graph/version',
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: async (request) => {
+        if (request.method !== 'GET') {
+          return Response.json({ error: `不支持的方法 ${request.method}` }, { status: 405 })
+        }
+        try {
+          const url = new URL(request.url)
+          const force = url.searchParams.get('force') === '1'
+          const payload = await versionService.check({ force })
+          const market = await versionService.discoverMarket()
+          return Response.json(
+            { ...payload, market: { available: market.available === true, error: market.error ?? null } },
+            { headers: { 'cache-control': 'no-store' } },
+          )
+        } catch (error) {
+          return jsonError(error)
+        }
+      },
+    })
+
+    registerFetchRoute(connection, 'update', {
+      path: '/api/paper-graph/update',
+      methods: ['GET', 'POST'],
+      requestBody: 'buffered',
+      fetch: async (request) => {
+        try {
+          if (request.method === 'GET') {
+            const info = await versionService.check({ force: false })
+            return Response.json(
+              {
+                current: info.current,
+                latest: info.latest,
+                hasUpdate: info.hasUpdate,
+                install: info.install,
+                market: info.details?.market ?? null,
+              },
+              { headers: { 'cache-control': 'no-store' } },
+            )
+          }
+          if (request.method !== 'POST') {
+            return Response.json({ error: `不支持的方法 ${request.method}` }, { status: 405 })
+          }
+          const body = await readJsonBody(request)
+          return Response.json(
+            await versionService.update({
+              packageName: typeof body.packageName === 'string' && body.packageName ? body.packageName : 'dsh-paper-graph',
+              force: body.force === true,
+            }),
+            { headers: { 'cache-control': 'no-store' } },
+          )
+        } catch (error) {
+          return jsonError(error)
+        }
+      },
+    })
+  })
+}
+
+function registerSelfTest(ctx, config, runtime) {
+  ctx.tools.register({
     name: 'papergraph_selftest',
     description:
       'Reports paper-graph runtime diagnostics: storage backend, graph size, model route, and where the tools are mounted.',

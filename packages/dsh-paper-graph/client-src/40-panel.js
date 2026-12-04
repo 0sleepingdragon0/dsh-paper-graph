@@ -720,7 +720,7 @@ function DirectoriesSettingsSection({ t }) {
   )
 }
 
-function SettingsPane({ t, routes }) {
+function SettingsPane({ t, routes, onVersion }) {
   const [open, setOpen] = React.useState('api')
   const toggle = (id) => setOpen((current) => (current === id ? null : id))
   return h(
@@ -753,6 +753,16 @@ function SettingsPane({ t, routes }) {
         onToggle: () => toggle('sites'),
       },
       h(SitesSettingsSection, { t }),
+    ),
+    h(
+      SettingsSection,
+      {
+        title: t('settings.about.title'),
+        subtitle: t('about.subtitle'),
+        open: open === 'about',
+        onToggle: () => toggle('about'),
+      },
+      h(VersionSettingsSection, { t, onChecked: onVersion }),
     ),
     h(
       SettingsSection,
@@ -1486,6 +1496,8 @@ function PaperGraphPanel(props) {
   const [importOpen, setImportOpen] = React.useState(false)
   const [addOpen, setAddOpen] = React.useState(false)
   const [sourceOpen, setSourceOpen] = React.useState(false)
+  /** { current, latest, hasUpdate } from /api/paper-graph/version, for the header chip. */
+  const [versionInfo, setVersionInfo] = React.useState(null)
   const [filters, setFilters] = React.useState({
     minBound: 0,
     maxBound: 0,
@@ -1495,6 +1507,26 @@ function PaperGraphPanel(props) {
     neighborsOnly: false,
   })
   const abortRef = React.useRef(null)
+
+  // One quiet version probe on open: it must never block or break the panel, so
+  // every failure path just leaves the chip hidden.
+  React.useEffect(() => {
+    let cancelled = false
+    const run = async () => {
+      try {
+        const response = await fetch('/api/paper-graph/version', { headers: { accept: 'application/json' } })
+        if (!response.ok) return
+        const payload = await response.json()
+        if (!cancelled && payload && !payload.error) setVersionInfo(payload)
+      } catch {
+        // offline or not installed: no chip, no noise
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const applyPayload = React.useCallback((payload) => {
     setData(payload)
@@ -1755,6 +1787,26 @@ function PaperGraphPanel(props) {
             ),
           )
         : null,
+      h(
+        'span',
+        {
+          title: versionInfo?.hasUpdate ? t('about.badge') : t('about.current'),
+          style: {
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            padding: '2px 8px',
+            fontSize: 11,
+            borderRadius: 999,
+            border: '1px solid var(--dsw-alias-border-l1)',
+            color: versionInfo?.hasUpdate ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-caption)',
+            fontWeight: versionInfo?.hasUpdate ? 600 : 400,
+            whiteSpace: 'nowrap',
+          },
+        },
+        versionInfo?.current ? `v${versionInfo.current}` : 'v—',
+        versionInfo?.hasUpdate ? t('about.badge') : null,
+      ),
       h(IconButton, { onClick: () => setPane('settings'), title: t('settings.open'), active: pane === 'settings' }, t('settings.open')),
       h(IconButton, { onClick: () => void load(), title: t('panel.refresh') }, t('panel.refresh')),
     ),
@@ -1783,7 +1835,7 @@ function PaperGraphPanel(props) {
       ? h(
           'div',
           { style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', padding: '16px 18px', display: 'flex', justifyContent: 'center' } },
-          h('div', { style: { width: '100%', maxWidth: 560 } }, h(SettingsPane, { t, routes: data?.meta?.routes })),
+          h('div', { style: { width: '100%', maxWidth: 560 } }, h(SettingsPane, { t, routes: data?.meta?.routes, onVersion: setVersionInfo })),
         )
       : loading && !data
       ? h(
