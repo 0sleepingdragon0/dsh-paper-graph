@@ -5,6 +5,7 @@
  * shape is checked end to end.
  */
 import { apply } from '../index.js'
+import { paperIdFor } from '../src/ids.js'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -71,6 +72,7 @@ const tables = {
 let routes = []
 let injectedServices = []
 let credentialRecord = { kind: 'grant', payload: { apiKey: 'sk-test-placeholder-0000', baseURL: 'https://old.example/v1', model: 'old-model' } }
+const sourceRecords = new Map()
 let configEdits = []
 const fakeCtx = {
   logger: { info() {}, warn() {}, error() {} },
@@ -96,6 +98,18 @@ const fakeCtx = {
                 size: store.size,
                 get: (key) => store.get(key),
                 entries: () => store.entries(),
+                keys: () => store.keys(),
+                async put(key, value) {
+                  store.set(key, value)
+                },
+                async delete(key) {
+                  return store.delete(key)
+                },
+                async update(key, mutate) {
+                  const next = mutate(store.get(key))
+                  store.set(key, next)
+                  return next
+                },
               }
             },
           }
@@ -105,12 +119,17 @@ const fakeCtx = {
     if (name === 'credentials') {
       return {
         async readRecord(key) {
-          return key === 'dsh-paper-graph/llm' ? credentialRecord : undefined
+          return key === 'dsh-paper-graph/llm' ? credentialRecord : sourceRecords.get(key)
         },
         async modifyRecord(key, mutate) {
-          if (key !== 'dsh-paper-graph/llm') return undefined
-          const next = await mutate(credentialRecord)
-          credentialRecord = next
+          if (key === 'dsh-paper-graph/llm') {
+            const next = await mutate(credentialRecord)
+            credentialRecord = next
+            return next
+          }
+          const next = await mutate(sourceRecords.get(key))
+          if (next === undefined) sourceRecords.delete(key)
+          else sourceRecords.set(key, next)
           return next
         },
       }
@@ -361,6 +380,92 @@ check('add-paper rejects a directory outside the config', outside.status === 400
 const traversal = await upload('../../escape.pdf', papersDir)
 const traversalPayload = await traversal.json()
 check('add-paper never escapes the directory', !String(traversalPayload.file ?? '').includes('..'), String(traversalPayload.file))
+
+// ---- source routes ----
+
+const sourcesRoute = routes.find((route) => route.path === '/api/paper-graph/sources')
+const searchRoute = routeOf('GET', '/api/paper-graph/search')
+const importRoute = routeOf('POST', '/api/paper-graph/import')
+check('registers one sources route for GET and POST', Boolean(sourcesRoute) && String(sourcesRoute.methods) === 'GET,POST', sourcesRoute?.methods?.join(','))
+check('registers the search route', Boolean(searchRoute), searchRoute?.path)
+check('registers the import route', Boolean(importRoute), importRoute?.path)
+
+const sitesPayload = await (await sourcesRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/sources'))).json()
+check('sites list four adapters', sitesPayload.sites?.length === 4, sitesPayload.sites?.map((site) => site.id).join(','))
+check('three sites are on by default', sitesPayload.enabled?.join(',') === 'arxiv,openalex,crossref', sitesPayload.enabled?.join(','))
+check('semanticscholar stays off', sitesPayload.sites?.find((site) => site.id === 'semanticscholar')?.enabled === false)
+
+const sitesSaved = await (await sourcesRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/sources', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ enabled: ['arxiv', 'semanticscholar'], mailto: 'me@example.com', searchLimit: 8, dailyImportLimit: 9 }),
+}))).json()
+check('sites save returns the new state', sitesSaved.enabled?.join(',') === 'arxiv,semanticscholar', sitesSaved.enabled?.join(','))
+check('sites save keeps the mailto', sitesSaved.mailto === 'me@example.com', sitesSaved.mailto)
+check('sites save persists config', configEdits.at(-1)?.next?.sources?.searchLimit === 8, JSON.stringify(configEdits.at(-1)?.next?.sources))
+
+const sitesBadMail = await sourcesRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/sources', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ mailto: 'not-an-email' }),
+}))
+check('sites reject a bad mailto', sitesBadMail.status === 400, String(sitesBadMail.status))
+
+const sitesPut = await sourcesRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/sources', { method: 'PUT' }))
+check('sites reject other methods', sitesPut.status === 405, String(sitesPut.status))
+
+const disabledSearch = await searchRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/search?source=openalex&q=attention'))
+const disabledPayload = await disabledSearch.json()
+check('search refuses a disabled site', disabledSearch.status === 400 && disabledPayload.code === 'NOT_ENABLED', JSON.stringify(disabledPayload))
+
+const emptySearch = await searchRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/search?source=arxiv&q='))
+check('search rejects an empty query', emptySearch.status === 400, String(emptySearch.status))
+
+// The duplicate case needs a paper the importer can recognise by identity, so
+// seed one whose id is what `paperIdFor` will compute from the arXiv id.
+const indexedId = paperIdFor({ arxivId: '2402.00002' })
+tables.papers.set(indexedId, {
+  ...paper,
+  id: indexedId,
+  arxivId: '2402.00002',
+  title: 'A Paper Already Indexed',
+  status: 'indexed',
+})
+
+const importPayload = await (await importRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/import', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({
+    sourceId: 'arxiv',
+    dir: papersDir,
+    items: [
+      {
+        sourceKey: 'arxiv:2401.00001',
+        title: 'A Paper Without Full Text',
+        authors: ['Ada Lovelace'],
+        year: 2024,
+        venue: 'arXiv',
+        abstract: 'Abstract.',
+        pdfUrl: '',
+        pageUrl: 'https://arxiv.org/abs/2401.00001',
+        doi: '',
+        arxivId: '2401.00001',
+      },
+      {
+        sourceKey: 'arxiv:2402.00002',
+        title: 'A Paper Already Indexed',
+        pdfUrl: 'https://example.org/x.pdf',
+        pageUrl: 'https://arxiv.org/abs/2402.00002',
+        arxivId: '2402.00002',
+      },
+    ],
+  }),
+}))).json()
+check('import reports a metadata-only node', importPayload.metadataOnly === 1, JSON.stringify(importPayload.results?.map((item) => item.status)))
+check('import reports a duplicate', importPayload.duplicates === 1, JSON.stringify(importPayload.results?.map((item) => item.status)))
+const stored = [...tables.papers.values()].find((paper) => paper.title === 'A Paper Without Full Text')
+check('metadata-only paper is stored', stored?.status === 'metadata-only', stored?.status)
+check('metadata-only paper keeps its source', stored?.sourceId === 'arxiv' && stored?.pageUrl === 'https://arxiv.org/abs/2401.00001', JSON.stringify({ sourceId: stored?.sourceId, pageUrl: stored?.pageUrl }))
 
 await rm(papersDir, { recursive: true, force: true })
 

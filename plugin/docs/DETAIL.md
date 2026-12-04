@@ -26,11 +26,21 @@ plugin/
     panel-data.js          面板/演示图的统一 payload（buildPanelPayload）
     settings.js            设置读写（凭据记录 + 插件配置）
     intake.js              新增论文：校验、落盘、去重、后台索引任务
+    source-settings.js     站点开关/密钥/上限（凭据记录 + 插件配置）
+    import.js              站点检索结果 → 下载 PDF 或写 metadata-only 记录
+    sources/               站点适配器
+      http.js              串行队列、限流、缓存、重试、错误码
+      arxiv.js             arXiv Atom 接口（有全文）
+      openalex.js          OpenAlex works（含 OA 全文链接）
+      crossref.js          Crossref works（多为元数据）
+      semanticscholar.js   Semantic Scholar（默认关闭，可选 key）
+      index.js             适配器注册表与 hub
     render/html.js         星系图 HTML 模板
   client-src/              面板源码，由 build-client.mjs 拼成 client.js
     10-locale.js           扁平字典（zh/en）+ 语言覆盖
     20-layout.js           确定性力导向布局、最短路
     30-view.js             canvas 渲染与交互
+    35-sources-ui.js       站点设置卡片、检索/导入弹窗
     40-panel.js            整页 UI、设置栏、导入图谱、新增论文
     50-entry.js            __ModuleLoader__ 外壳与 slot 注册
   assets/cytoscape.min.js  vendored 渲染库
@@ -108,6 +118,19 @@ plugin/
 - 状态：`running / done / failed`，`done` 且 `added>0` 表示真的新建了节点，`skipped>0` 表示这篇已经在图里；失败带 `failures[0]` 的原因，面板可以直接重试。
 - 面板：`AddPaperDialog` 选目录（多目录时下拉）→ 选文件 → 上传 → 每 1.5 秒轮询 `index-status` → 完成后回调 `load()` 重新拉图。没有配置目录时不静默失败，而是给一个「去设置」的入口；目录在设置栏新增的「论文目录」分区里编辑（一行一个）。
 
+### 检索站点（外部来源 → 同一套索引）
+
+设计全文见仓库里的 [PLAN-source-sites.md](../../docs/PLAN-source-sites.md)。实现要点：
+
+- **适配器**：每个站点一个对象 `{id, name, description, homepage, limits, providesPdf, credentialFields, search(query, helpers)}`，返回 `{results, total?}`，结果字段统一为 `{sourceKey, title, authors, year, venue, doi, arxivId, abstract, pdfUrl, pageUrl}`。加站点只需在 `src/sources/index.js` 的 `ADAPTERS` 里登记。
+- **礼貌调用**（`src/sources/http.js`）：按站点串行排队 + `minIntervalMs`（arXiv 3000、OpenAlex/Crossref 1000、S2 4000），相同 URL 5 分钟内命中缓存，`AbortController` 30s 超时；429 先按 `Retry-After`（缺省 3s）礼貌重试**一次**，再次 429 就报 `RATE_LIMITED`（arXiv 的突发限流通常几秒就消，硬退避反而更糟）；5xx 重试 2 次，4xx 直接抛。UA 带插件名与仓库地址，OpenAlex/Crossref 支持 `mailto` 进入礼貌池。
+- **PDF 链接的筛选**（`src/sources/openalex.js` 的 `pickPdf`）：`best_oa_location.pdf_url` 不一定是 PDF——NeurIPS 条目给的是 `…-Abstract.html`，`oa_url` 有时是 `doi.org` 重定向。这类链接会被过滤，宁可显示「无全文」也不浪费一次下载再报「不是 PDF」。
+- **三个路由**：`GET/POST /api/paper-graph/sources`（站点状态与设置，GET 与 POST 合并成一条 route——一条 path 只能注册一次）、`GET /api/paper-graph/search`、`POST /api/paper-graph/import`。错误经 `sourceErrorResponse` 映射：`BAD_QUERY`/`NOT_ENABLED` → 400、`RATE_LIMITED` → 429、`NO_PDF` → 422、其它 → 502，响应体带 `code`。
+- **导入的两条结局**（`src/import.js`）：有 `pdfUrl` → 先查每日额度，再下载校验 `%PDF-` 与 50 MB，交给 `intake.add` 落盘并起索引任务（`queued`）；没有 `pdfUrl` → 写 `status: 'metadata-only'` 记录（带 `sourceId`、`pageUrl`），**不调模型**，`concepts` 保留旧值。已在图里的（`indexed`/`parsed`/`extracted`）按 `paperIdFor` 判重后跳过。
+- **身份与去重**：`paperId` 由 DOI / arXiv id 重算，浏览器传来的 `paperId` 一律不信任；两者都没有时用 `sha1('src:<sourceId>:<sourceKey>')` 兜底，保证同一站点结果反复导入落到同一节点。
+- **开关实时性**：hub 每次读 `sourceSettings.enabledIds()`，面板里改开关或条数立刻生效，不需要重载插件。
+- **密钥**：站点密钥存凭据记录 `dsh-paper-graph/sources` 的 `payload.secrets['<adapterId>.<fieldKey>']`，`read()` 只回 `sk-***1234` 形式的掩码。
+
 ## 失败与降级
 
 | 情况 | 行为 |
@@ -117,9 +140,16 @@ plugin/
 | 存储域打不开 | 回退文件后端 |
 | 概念没有逐字出处 | 丢弃并计入 `discardedNoEvidence` |
 | 图里没有这个概念 | 明确说没有，附 3 个候选 |
+| 站点被限流（429） | 按 `Retry-After` 礼貌重试一次，仍 429 就返回 `RATE_LIMITED`，面板提示稍后再试 |
+| 站点 5xx | 重试 2 次（1.5s / 4s 退避），仍失败报 `UPSTREAM` |
+| 站点返回的不是 PDF | 丢弃并报错（常见于被重定向到登录页） |
+| 站点结果没有全文 | 建 `metadata-only` 节点，不带概念，面板标注「只拿到元数据」 |
+| 未启用站点 / 空查询 | 400 `NOT_ENABLED` / `BAD_QUERY` |
 
 ## 已知限制
 
 - 元数据来自 PDF 自身：非 arXiv、无版权行的 PDF 可能没有年份；`venue` 只有首页明确写了会议/期刊才能识别。
 - 跨篇归并依赖阈值，同义异名（如「self-attention」与「intra-attention」）需要它们出现在同一篇的 `aliases` 里才能合并。
 - 索引是同步长任务（单篇一次模型调用，并发默认 2）。
+- 站点检索只返回各站公开接口给的东西：Crossref 大多没有全文链接，Semantic Scholar 不给全文时也只剩元数据；CNKI 需要机构订阅与授权，不接入。
+- 站点的搜索相关性由对方决定，插件不做二次排序；换个关键词通常比调参数更有效。

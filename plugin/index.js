@@ -5,6 +5,10 @@ import { buildGraph, graphStats } from './src/graph.js'
 import { isConfigured, resolveHostRoute } from './src/llm.js'
 import { buildPanelPayload } from './src/panel-data.js'
 import { createSettings, jsonError } from './src/settings.js'
+import { createSourceSettings } from './src/source-settings.js'
+import { createSourceHub } from './src/sources/index.js'
+import { SourceError, SOURCE_ERRORS } from './src/sources/http.js'
+import { createImporter } from './src/import.js'
 import { createIntake } from './src/intake.js'
 import { indexCorpus } from './src/indexer.js'
 import { openStore } from './src/storage.js'
@@ -19,7 +23,16 @@ export const inject = ['tools']
  * payload so a broken route shows its reason in the panel instead of a bare 404.
  * @type {{ graph: string, settings: string, demo: string, errors: Array<{ route: string, message: string }> }}
  */
-const routeStatus = { graph: 'pending', settings: 'pending', demo: 'pending', intake: 'pending', errors: [] }
+const routeStatus = {
+  graph: 'pending',
+  settings: 'pending',
+  demo: 'pending',
+  intake: 'pending',
+  sources: 'pending',
+  search: 'pending',
+  import: 'pending',
+  errors: [],
+}
 
 function recordRouteStatus(route, message) {
   routeStatus[route] = 'failed'
@@ -120,6 +133,25 @@ export const Config = Schema.object({
   })
     .default({ maxNodes: 3000, defaultPath: '' })
     .description('星系图导出设置。'),
+  sources: Schema.object({
+    enabled: Schema.array(Schema.string())
+      .default(['arxiv', 'openalex', 'crossref'])
+      .description('启用的论文站点（arxiv / openalex / crossref / semanticscholar）。'),
+    mailto: Schema.string().default('').description('联系邮箱（进入 OpenAlex/Crossref 的礼貌池，可留空）。'),
+    searchLimit: Schema.number().min(1).max(50).default(20).description('一次搜索默认返回多少条。'),
+    searchLimitMax: Schema.number().min(1).max(50).default(50).description('单次结果条数的硬上限。'),
+    dailyImportLimit: Schema.number().min(1).max(500).default(50).description('每天最多从站点导入多少篇 PDF。'),
+    cacheTtlMs: Schema.number().min(0).max(3600000).default(300000).description('相同搜索的缓存时长（毫秒）。'),
+  })
+    .default({
+      enabled: ['arxiv', 'openalex', 'crossref'],
+      mailto: '',
+      searchLimit: 20,
+      searchLimitMax: 50,
+      dailyImportLimit: 50,
+      cacheTtlMs: 300000,
+    })
+    .description('外部论文站点接入设置。'),
   selfTest: Schema.boolean().default(false).description('注册 papergraph_selftest 诊断工具（排查环境用）。'),
 })
 
@@ -175,11 +207,21 @@ function applyHost(ctx, config) {
   // One settings facade for every route: the panel's directory list and the
   // intake route must observe the same effective value right after a save.
   const settings = createSettings({ ctx, config })
+  const sourceSettings = createSourceSettings({ ctx, config })
+  const hub = createSourceHub({
+    config,
+    sourceSettings,
+    readCredentials: () => sourceSettings.hubCredentials(),
+    logger: ctx.logger,
+  })
+  const intake = createIntake({ ctx, config, runtime, settings, logger: ctx.logger, indexCorpus })
+  const importer = createImporter({ ctx, config, runtime, settings, intake, hub, logger: ctx.logger })
 
   registerPanelRoute(ctx, config, runtime)
   registerSettingsRoute(ctx, config, settings)
   registerDemoRoute(ctx)
-  registerIntakeRoutes(ctx, config, runtime, settings)
+  registerIntakeRoutes(ctx, runtime, intake)
+  registerSourceRoutes(ctx, sourceSettings, hub, importer)
 
   if (config.availableInAllPresets) {
     api.mountTools(ctx)
@@ -337,16 +379,7 @@ function registerDemoRoute(ctx) {
  * The upload answers with a job id and the panel polls the status route, so a
  * 20–90 s model run never has to survive inside one fetch.
  */
-function registerIntakeRoutes(ctx, config, runtime, settings) {
-  const intake = createIntake({
-    ctx,
-    config,
-    runtime,
-    settings,
-    logger: ctx.logger,
-    indexCorpus,
-  })
-
+function registerIntakeRoutes(ctx, runtime, intake) {
   ctx.inject(['connection'], (connectionCtx) => {
     const connection = connectionCtx.get('connection')
     if (!connection?.fetch?.register) {
@@ -395,6 +428,123 @@ function registerIntakeRoutes(ctx, config, runtime, settings) {
           return Response.json({ job }, { headers: { 'cache-control': 'no-store' } })
         } catch (error) {
           return jsonError(error)
+        }
+      },
+    })
+  })
+}
+
+/** Parses a JSON request body into a plain object, with 400s for the obvious mistakes. */
+async function readJsonBody(request) {
+  let body
+  try {
+    body = await request.json()
+  } catch {
+    throw Object.assign(new Error('请求体不是合法 JSON'), { statusCode: 400 })
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw Object.assign(new Error('请求体必须是 JSON 对象'), { statusCode: 400 })
+  }
+  return body
+}
+
+/** Maps a source-layer failure onto the response the panel can explain. */
+function sourceErrorResponse(error) {
+  if (!(error instanceof SourceError)) return jsonError(error)
+  const status =
+    error.code === SOURCE_ERRORS.BAD_QUERY
+      ? 400
+      : error.code === SOURCE_ERRORS.NOT_ENABLED
+        ? 400
+        : error.code === SOURCE_ERRORS.RATE_LIMITED
+          ? 429
+          : error.code === SOURCE_ERRORS.NO_PDF
+            ? 422
+            : 502
+  return Response.json(
+    { error: error.message, code: error.code, sourceId: error.sourceId ?? null },
+    { status, headers: { 'cache-control': 'no-store' } },
+  )
+}
+
+/**
+ * External sites: catalogue + toggles, one search proxy, one import call.
+ *
+ * The browser never talks to arXiv/OpenAlex directly — everything goes through
+ * these routes so the polite rate limits, caching and credential handling stay
+ * server-side, and so the panel works behind whatever network the DSH host has.
+ */
+function registerSourceRoutes(ctx, sourceSettings, hub, importer) {
+  ctx.inject(['connection'], (connectionCtx) => {
+    const connection = connectionCtx.get('connection')
+    if (!connection?.fetch?.register) {
+      recordRouteStatus('sources', 'connection 服务不可用')
+      recordRouteStatus('search', 'connection 服务不可用')
+      recordRouteStatus('import', 'connection 服务不可用')
+      return
+    }
+
+    registerFetchRoute(connection, 'sources', {
+      path: '/api/paper-graph/sources',
+      methods: ['GET', 'POST'],
+      requestBody: 'buffered',
+      fetch: async (request) => {
+        try {
+          if (request.method === 'GET') {
+            return Response.json(await sourceSettings.read(), { headers: { 'cache-control': 'no-store' } })
+          }
+          if (request.method !== 'POST') {
+            return Response.json({ error: `不支持的方法 ${request.method}` }, { status: 405 })
+          }
+          const body = await readJsonBody(request)
+          return Response.json(await sourceSettings.write(body), { headers: { 'cache-control': 'no-store' } })
+        } catch (error) {
+          return jsonError(error)
+        }
+      },
+    })
+
+    registerFetchRoute(connection, 'search', {
+      path: '/api/paper-graph/search',
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: async (request) => {
+        try {
+          const url = new URL(request.url)
+          const sourceId = String(url.searchParams.get('source') ?? '').trim()
+          const text = url.searchParams.get('q') ?? ''
+          const rawLimit = Number(url.searchParams.get('limit') ?? '')
+          const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : undefined
+          const found = await hub.search(sourceId, { text, limit })
+          return Response.json(
+            { ...found, quota: importer.quotaState() },
+            { headers: { 'cache-control': 'no-store' } },
+          )
+        } catch (error) {
+          return sourceErrorResponse(error)
+        }
+      },
+    })
+
+    registerFetchRoute(connection, 'import', {
+      path: '/api/paper-graph/import',
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: async (request) => {
+        try {
+          if (request.method !== 'POST') {
+            return Response.json({ error: `不支持的方法 ${request.method}` }, { status: 405 })
+          }
+          const body = await readJsonBody(request)
+          const result = await importer.importItems({
+            sourceId: String(body.sourceId ?? '').trim(),
+            items: body.items,
+            dir: typeof body.dir === 'string' ? body.dir : '',
+            limits: sourceSettings.limits(),
+          })
+          return Response.json(result, { headers: { 'cache-control': 'no-store' } })
+        } catch (error) {
+          return sourceErrorResponse(error)
         }
       },
     })

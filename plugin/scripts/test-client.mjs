@@ -62,7 +62,7 @@ check('translate interpolates parameters', tEn('path.found', { from: 'a', to: 'b
 // Every t('…') literal in the shipped panel source has to exist in both
 // dictionaries — a missing key silently renders the raw key to the user.
 const usedKeys = new Set()
-for (const file of ['30-view.js', '40-panel.js', '50-entry.js']) {
+for (const file of ['30-view.js', '35-sources-ui.js', '40-panel.js', '50-entry.js']) {
   const source = await readFile(join(root, 'client-src', file), 'utf8')
   for (const match of source.matchAll(/\bt\(\s*'([a-zA-Z0-9_.-]+)'/g)) usedKeys.add(match[1])
 }

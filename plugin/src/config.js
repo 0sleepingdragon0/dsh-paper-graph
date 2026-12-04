@@ -20,6 +20,14 @@ export const DEFAULTS = {
     maxNodes: 3000,
     defaultPath: '',
   },
+  sources: {
+    enabled: ['arxiv', 'openalex', 'crossref'],
+    mailto: '',
+    searchLimit: 20,
+    searchLimitMax: 50,
+    dailyImportLimit: 50,
+    cacheTtlMs: 300000,
+  },
 }
 
 /** Resolve a user-supplied config object into a fully populated one. */
@@ -28,12 +36,14 @@ export function resolveConfig(config) {
   const llm = { ...DEFAULTS.llm, ...(raw.llm ?? {}) }
   const exp = { ...DEFAULTS.export, ...(raw.export ?? {}) }
   const concepts = { ...DEFAULTS.concepts, ...(raw.concepts ?? {}) }
+  const sources = { ...DEFAULTS.sources, ...(raw.sources ?? {}) }
   return {
     ...DEFAULTS,
     ...raw,
     llm,
     export: exp,
     concepts,
+    sources,
     indexPaths: Array.isArray(raw.indexPaths) ? raw.indexPaths.filter((p) => typeof p === 'string' && p.trim() !== '') : [],
   }
 }

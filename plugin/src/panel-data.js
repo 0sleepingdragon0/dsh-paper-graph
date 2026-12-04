@@ -127,6 +127,8 @@ export function buildPanelPayload(snapshot, { maxNodes = 3000, focusConcept } = 
         abstract: paper.abstract,
         pdfPath: paper.pdfPath,
         status: paper.status,
+        sourceId: paper.sourceId ?? null,
+        pageUrl: paper.pageUrl ?? null,
         concepts,
         refs: [...(graph.citationOut.get(paper.id) ?? [])],
         cites: [...(graph.citationIn.get(paper.id) ?? [])],

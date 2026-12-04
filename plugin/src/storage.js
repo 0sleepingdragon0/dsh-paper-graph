@@ -13,7 +13,7 @@ const TABLES = {
   meta: 'meta',
 }
 
-const PAPER_STATUS = new Set(['pending', 'parsed', 'extracted', 'indexed', 'failed', 'no-text-layer'])
+const PAPER_STATUS = new Set(['pending', 'parsed', 'extracted', 'indexed', 'failed', 'no-text-layer', 'metadata-only'])
 const ROLES = new Set(['defines', 'uses', 'extends', 'criticizes'])
 const EDGE_TYPES = new Set(['related', 'prerequisite', 'extends', 'contrasts'])
 
@@ -93,6 +93,10 @@ export const paperSchema = {
       status: asEnum(value.status ?? 'pending', PAPER_STATUS, 'paper.status'),
       error: asString(value.error, 'paper.error', { optional: true, max: 2000 }),
       indexedAt: asString(value.indexedAt, 'paper.indexedAt', { optional: true, max: 40 }),
+      // Provenance for papers that came from an external site rather than a local
+      // file: keeps a clickable landing page even when no PDF was downloaded.
+      sourceId: asString(value.sourceId, 'paper.sourceId', { optional: true, max: 40 }),
+      pageUrl: asString(value.pageUrl, 'paper.pageUrl', { optional: true, max: 1000 }),
     }
   },
 }

@@ -61,12 +61,25 @@
 
 索引是增量的：只处理这一篇，已索引且内容没变的论文不重跑。失败会显示原因，可以直接重试。
 
-**怎么给图谱加节点？** 只有从 PDF 建这一条路：面板「新增论文」，或用 `papergraph_index`（说「把 D:\papers 建成图」）。没有「手工新建节点/边」的功能——每条概念与关系都要求逐字原文出处，手写节点会绕开这条约束。想补充关联概念，最省事的办法是把那篇论文的 PDF 也放进语料。
+### 检索站点
+
+标题栏的「检索站点」不用先有 PDF：直接按标题/作者/关键词搜外部站点，选中后导入。
+
+- 打开时读「设置 → 站点接入」里启用的站点；一个都没启用时会提示去开启；
+- 结果列表标出「有全文 / 无全文」。**有全文**的会下载 PDF 写进论文目录，然后走正常索引（概念、出处、引文边全都照旧）；**无全文**的只建一个 `metadata-only` 节点，面板里会明确写着「这篇只拿到了元数据」，补了 PDF 再索引才会抽出概念；
+- 已经在图里的论文不会重复下载（按 DOI / arXiv / 文件哈希判断）；每天有导入条数上限，避免一次点到几百篇。
+
+内置站点：arXiv（全文）、OpenAlex（含开放获取全文链接）、Crossref（多为元数据）、Semantic Scholar（默认关闭，可选 key）。**只走各站公开接口**，遵守各自的调用间隔；密钥只存本机凭据记录 `dsh-paper-graph/sources`，页面上永远只显示掩码。
+
+知网（CNKI）不在接入范围：它没有可用的公开 API，需要机构订阅与授权，接入会违反其条款——详见 [docs/PLAN-source-sites.md](../docs/PLAN-source-sites.md) 的后续规划。
+
+**怎么给图谱加节点？** 两条路都是从真实来源进来：面板「新增论文」上传 PDF，或「检索站点」导入。没有「手工新建节点/边」的功能——每条概念与关系都要求逐字原文出处，手写节点会绕开这条约束。
 
 ## 后续规划
 
 - **更多输入格式**：txt / Markdown / docx 的论文同样进图（先补文本抽取层，概念与出处的约束不变）；
-- **链接摄入**：用户给出论文链接（arXiv / DOI / 出版社页面）时自动下载 PDF 再走同一套索引流程；
+- **链接摄入**：用户给出论文链接（arXiv / DOI / 出版社页面）时自动下载 PDF 再走同一套索引流程——站点检索已经是这条路的雏形；
+- **更多站点**：DBLP、ACL Anthology、IEEE、Europe PMC（按同一套适配器接口加）；
 - **手工建节点**：暂不做，等有了「无原文出处也能标注」的明确规则再说；
 - **设置项补齐**：导出默认路径、存储后端、预设可见性。
 
@@ -80,7 +93,8 @@
 标题栏的「设置」或右栏第三个标签打开设置栏，目前有：
 
 - **API 导入**：接入任意 OpenAI 兼容接口。选「自定义接口」→ 填地址、模型名、API Key → 保存。密钥写进 DSH 凭据记录 `dsh-paper-graph/llm`（页面只显示 `sk-***abcd` 掩码），地址与模型同时写入插件配置，重启后仍生效；「清除密钥」只删密钥、保留地址。
-- **论文目录**：一行一个目录，决定「新增论文」能把文件放进哪里，也是不带 `path` 调用 `papergraph_index` 时扫描的目录。
+- **论文目录**：一行一个目录，决定「新增论文」与「检索站点」能把文件放进哪里，也是不带 `path` 调用 `papergraph_index` 时扫描的目录。
+- **站点接入**：四个站点的开关、各自的密钥（如 Semantic Scholar 的 API key）、联系邮箱（OpenAlex / Crossref 的礼貌池）、每次检索条数与每日导入上限。开关与上限立刻生效，不用重启。
 - 更多设置（导出默认值、存储后端、预设可见性等）留了位置，后续加。
 
 ## 自测
@@ -92,6 +106,8 @@ node scripts/test-route.mjs      # 宿主：/api/paper-graph/graph 的结构与�
 node scripts/test-pipeline.mjs   # 桩模型跑通索引→查询→路径→导出→重置
 node scripts/test-offline.mjs    # 无模型/断网时的降级路径
 node scripts/test-roles.mjs      # 双实例角色：host 提供服务、tools 注册 6 个工具
+node scripts/test-sources.mjs    # 站点适配器：Atom/JSON 解析、限流、缓存、设置、导入
+node scripts/test-sources-live.mjs  # 真实联网抽三家站点各一次（离线/限流时自动跳过）
 node scripts/check-queries.mjs   # 对已有图跑 12 条模糊查询（需先建过图）
 ```
 
@@ -106,6 +122,7 @@ node scripts/check-queries.mjs   # 对已有图跑 12 条模糊查询（需先�
 - `storage`：`dsd` 用 DSH 的存储域；`file` 退回单个 JSON 文件。
 - `llm.concurrency`：同时处理的论文数（默认 2）。
 - `availableInAllPresets`：调试开关，打开后所有模式都能看到工具（默认关闭，只在「论文阅读」模式出现）。
+- `sources.enabled` / `sources.mailto` / `sources.searchLimit` / `sources.dailyImportLimit` / `sources.cacheTtlMs`：站点接入的默认值，面板里改会写回这里。
 
 ## 数据放在哪
 
@@ -117,8 +134,10 @@ node scripts/check-queries.mjs   # 对已有图跑 12 条模糊查询（需先�
 ## 隐私与边界
 
 - PDF 文本会发送给配置的模型（host 通道即你已登录的模型账号；`api` 模式即你填的接口）。
-- 只读本地文件，不上传 PDF 本体，不联网抓取论文。
+- 默认只读本地文件。**只有你主动用「检索站点」时**才会联网：请求发往你启用的站点（arXiv / OpenAlex / Crossref / Semantic Scholar），内容是你的搜索词和论文标识符，加上可选的联系邮箱；站点返回的 PDF 存进你的论文目录。
+- 站点密钥保存在 DSH 凭据里（`dsh-paper-graph/sources`），不进配置文件、不进日志、不回显明文。
 - 识别不了的扫描件会标成 `no-text-layer` 并跳过，不做 OCR。
 - 模型给出的概念如果没有逐字出处，会被丢弃；`papergraph_index` 会报告丢弃了多少条。
+- 没有全文的站点结果只有元数据节点，不带任何概念——图上不会出现「没有出处」的结论。
 
-更细的设计与文件结构见 [docs/DETAIL.md](docs/DETAIL.md)。
+更细的设计与文件结构见 [docs/DETAIL.md](docs/DETAIL.md)，站点接入的完整方案见 [docs/PLAN-source-sites.md](../docs/PLAN-source-sites.md)。

@@ -748,6 +748,15 @@ function SettingsPane({ t, routes }) {
     h(
       SettingsSection,
       {
+        title: t('sites.title'),
+        open: open === 'sites',
+        onToggle: () => toggle('sites'),
+      },
+      h(SitesSettingsSection, { t }),
+    ),
+    h(
+      SettingsSection,
+      {
         title: t('settings.coming.title'),
         open: open === 'coming',
         onToggle: () => toggle('coming'),
@@ -896,6 +905,22 @@ function PaperDetail({ t, detail, data, onSelect }) {
       { style: { marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-caption)', lineHeight: 1.6 } },
       `${t('detail.status')}: ${detail.status || '—'}${detail.pdfPath ? ` · ${detail.pdfPath}` : ''}`,
     ),
+    detail.pageUrl
+      ? h(
+          'div',
+          { style: { marginTop: 4, fontSize: 11, color: 'var(--dsw-alias-label-caption)' } },
+          t('detail.source', { site: detail.sourceId ?? '—' }),
+          ' · ',
+          h('a', { href: detail.pageUrl, target: '_blank', rel: 'noreferrer', style: { color: 'var(--dsw-alias-brand-primary)' } }, detail.pageUrl),
+        )
+      : null,
+    detail.status === 'metadata-only'
+      ? h(
+          'div',
+          { style: { marginTop: 6, fontSize: 11, color: 'var(--dsw-alias-state-warn-primary)', lineHeight: 1.6 } },
+          t('detail.metadataOnly'),
+        )
+      : null,
   )
 }
 
@@ -1460,6 +1485,7 @@ function PaperGraphPanel(props) {
   const [imported, setImported] = React.useState(null)
   const [importOpen, setImportOpen] = React.useState(false)
   const [addOpen, setAddOpen] = React.useState(false)
+  const [sourceOpen, setSourceOpen] = React.useState(false)
   const [filters, setFilters] = React.useState({
     minBound: 0,
     maxBound: 0,
@@ -1697,6 +1723,7 @@ function PaperGraphPanel(props) {
         t('action.importGraph'),
       ),
       h(IconButton, { onClick: () => setAddOpen(true), title: t('action.addPaper') }, t('action.addPaper')),
+      h(IconButton, { onClick: () => setSourceOpen(true), title: t('action.searchSource') }, t('action.searchSource')),
       locale?.setOverride
         ? h(
             'label',
@@ -1870,6 +1897,17 @@ function PaperGraphPanel(props) {
           onAdded: () => void load(),
           onOpenSettings: () => {
             setAddOpen(false)
+            setPane('settings')
+          },
+        })
+      : null,
+    sourceOpen
+      ? h(SourceSearchDialog, {
+          t,
+          onClose: () => setSourceOpen(false),
+          onImported: () => void load(),
+          onOpenSettings: () => {
+            setSourceOpen(false)
             setPane('settings')
           },
         })
