@@ -93,6 +93,7 @@ packages/dsh-paper-graph/
 - 样式：只用 `--dsw-alias-*` 主题 token（`bg-base/bg-layer-1/bg-layer-2/border-l1/border-l2/brand-primary/label-primary|secondary|tertiary` 等），明暗主题随 DSH 切换；文案走 `ctx.locale.getLocale()` + 自带的扁平字典，不依赖 Client 包。
 - 画布：自写 canvas 2d（不引第三方图库）——确定性力导向布局（FNV-1a 种子、网格采样斥力 + 弹簧 + 中心引力）、滚轮以光标为中心缩放、拖拽平移、点选、双击、悬停标签、路径与邻居高亮置灰、引文箭头、导出 PNG。大图按度数裁剪，`maxNodes` 与工具导出共用配置。
 - 点选聚焦：点中一个节点后，只有它和它的**一跳邻居**保持清晰（标签也只为这些节点显示），其余节点降到 5% 不透明度、边降到 8%，结构仍可见但不抢视线；点空白处 `onSelect(null)` 清空选中，全部恢复。规则放在 `20-layout.js` 的 `selectionNeighbors(edges, id)`（纯函数、有单测），视图只消费结果；路径高亮期间优先走路径置灰逻辑，不再叠加点选聚焦。
+- 侧栏收起：左栏（搜索/筛选/列表）与右栏（详情/通路/设置）各有一个窄收起按钮；收起后画布占满宽度，画布左/右边缘各留一个 22×64 的悬浮把手用于恢复（`RailHandle`）。状态存 `localStorage['paper-graph:rails']`（`{ list, detail }`，缺省都展开），刷新后保持。标题栏「设置」、导入图谱、弹窗里的「打开设置」都会主动展开右栏，避免把用户正要看的设置藏起来。
 
 ### 语言与设置
 

@@ -9,6 +9,7 @@
 
 # 会话临时目录与运行状态
 /.acl-repair/
+/.acl-reports/
 /.dsh/
 .gate-log.txt
 *.log

@@ -1,4 +1,86 @@
 /** Small presentational helpers shared by the panel panes. */
+const RAILS_KEY = 'paper-graph:rails'
+
+/** Both side rails start open; a closed one stays closed per browser. */
+function readRails() {
+  const fallback = { list: true, detail: true }
+  const store = safeStorage()
+  if (!store) return fallback
+  try {
+    const parsed = JSON.parse(store.getItem(RAILS_KEY) || 'null')
+    if (!parsed || typeof parsed !== 'object') return fallback
+    return { list: parsed.list !== false, detail: parsed.detail !== false }
+  } catch {
+    return fallback
+  }
+}
+
+function writeRails(state) {
+  const store = safeStorage()
+  try {
+    store?.setItem(RAILS_KEY, JSON.stringify(state))
+  } catch {
+    // a blocked storage keeps the choice for this session only
+  }
+}
+
+/** Compact collapse button; the matching handle brings the rail back. */
+const railToggleStyle = {
+  flex: '0 0 auto',
+  width: 24,
+  height: 26,
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: 0,
+  borderRadius: 6,
+  border: '1px solid var(--dsw-alias-border-l1)',
+  background: 'transparent',
+  color: 'var(--dsw-alias-label-tertiary)',
+  fontSize: 13,
+  lineHeight: 1,
+  cursor: 'pointer',
+}
+
+/**
+ * The handle pinned to the canvas edge while its rail is collapsed. It keeps
+ * the collapse reversible from the rail's own side instead of forcing the user
+ * back up to the title bar.
+ */
+function RailHandle(props) {
+  const side = props.side === 'right' ? 'right' : 'left'
+  return h(
+    'button',
+    {
+      type: 'button',
+      onClick: props.onClick,
+      title: props.label,
+      'aria-label': props.label,
+      style: {
+        position: 'absolute',
+        top: '50%',
+        transform: 'translateY(-50%)',
+        [side]: 0,
+        width: 22,
+        height: 64,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 0,
+        borderRadius: side === 'left' ? '0 10px 10px 0' : '10px 0 0 10px',
+        border: '1px solid var(--dsw-alias-border-l1)',
+        background: 'var(--dsw-alias-bg-layer-1)',
+        color: 'var(--dsw-alias-label-secondary)',
+        fontSize: 14,
+        lineHeight: 1,
+        cursor: 'pointer',
+        zIndex: 3,
+      },
+    },
+    props.glyph,
+  )
+}
+
 function Chip(props) {
   return h(
     'span',
@@ -114,7 +196,7 @@ function QuoteBlock({ quote, section, page, missing, t }) {
 
 /** The left rail: search, filters and both browsable lists. */
 function ListPane(props) {
-  const { t, tab, setTab, query, setQuery, data, visibleNodes, selectedId, onSelect, filters, setFilters, edgeTypes } =
+  const { t, tab, setTab, query, setQuery, data, visibleNodes, selectedId, onSelect, filters, setFilters, edgeTypes, onCollapse } =
     props
   const list = visibleNodes.filter((node) => node.kind === (tab === 'papers' ? 'paper' : 'concept'))
   return h(
@@ -133,22 +215,38 @@ function ListPane(props) {
     h(
       'div',
       { style: { padding: '10px 12px 0' } },
-      h('input', {
-        value: query,
-        onChange: (event) => setQuery(event.target.value),
-        placeholder: t('search.placeholder'),
-        style: {
-          width: '100%',
-          boxSizing: 'border-box',
-          padding: '6px 9px',
-          borderRadius: 8,
-          border: '1px solid var(--dsw-alias-border-l2)',
-          background: 'var(--dsw-alias-bg-base)',
-          color: 'var(--dsw-alias-label-primary)',
-          fontSize: 12,
-          outline: 'none',
-        },
-      }),
+      h(
+        'div',
+        { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+        h('input', {
+          value: query,
+          onChange: (event) => setQuery(event.target.value),
+          placeholder: t('search.placeholder'),
+          style: {
+            flex: '1 1 0',
+            minWidth: 0,
+            boxSizing: 'border-box',
+            padding: '6px 9px',
+            borderRadius: 8,
+            border: '1px solid var(--dsw-alias-border-l2)',
+            background: 'var(--dsw-alias-bg-base)',
+            color: 'var(--dsw-alias-label-primary)',
+            fontSize: 12,
+            outline: 'none',
+          },
+        }),
+        h(
+          'button',
+          {
+            type: 'button',
+            onClick: onCollapse,
+            title: t('action.collapseList'),
+            'aria-label': t('action.collapseList'),
+            style: railToggleStyle,
+          },
+          '‹',
+        ),
+      ),
       h(
         'div',
         { style: { display: 'flex', gap: 6, marginTop: 10 } },
@@ -778,7 +876,7 @@ function SettingsPane({ t, routes, onVersion }) {
 
 /** The right rail: the selected node, the path explanation, or the settings. */
 function DetailPane(props) {
-  const { t, data, selectedId, tab, setTab, path, pathInfo, onSelect, onClearPath, pane, setPane } = props
+  const { t, data, selectedId, tab, setTab, path, pathInfo, onSelect, onClearPath, pane, setPane, onCollapse } = props
   const detail = selectedId ? data?.details?.[selectedId] : null
   const effectivePane = path && pane !== 'settings' ? 'path' : pane
 
@@ -797,29 +895,52 @@ function DetailPane(props) {
     },
     h(
       'div',
-      { style: { display: 'flex', gap: 6, padding: '10px 12px 8px', borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
-      ['detail', 'path', 'settings'].map((value) =>
-        h(
-          'button',
-          {
-            key: value,
-            type: 'button',
-            onClick: () => {
-              setPane(value)
-              if (value === 'detail') onClearPath?.()
+      {
+        style: {
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '10px 12px 8px',
+          borderBottom: '1px solid var(--dsw-alias-border-l1)',
+        },
+      },
+      h(
+        'div',
+        { style: { display: 'flex', gap: 6, flex: '1 1 auto', minWidth: 0 } },
+        ['detail', 'path', 'settings'].map((value) =>
+          h(
+            'button',
+            {
+              key: value,
+              type: 'button',
+              onClick: () => {
+                setPane(value)
+                if (value === 'detail') onClearPath?.()
+              },
+              style: {
+                padding: '3px 10px',
+                borderRadius: 6,
+                fontSize: 12,
+                border: '1px solid var(--dsw-alias-border-l1)',
+                background: effectivePane === value ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
+                color: effectivePane === value ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-tertiary)',
+                cursor: 'pointer',
+              },
             },
-            style: {
-              padding: '3px 10px',
-              borderRadius: 6,
-              fontSize: 12,
-              border: '1px solid var(--dsw-alias-border-l1)',
-              background: effectivePane === value ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
-              color: effectivePane === value ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-tertiary)',
-              cursor: 'pointer',
-            },
-          },
-          value === 'detail' ? t('detail.title') : value === 'path' ? t('path.title') : t('settings.title'),
+            value === 'detail' ? t('detail.title') : value === 'path' ? t('path.title') : t('settings.title'),
+          ),
         ),
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          onClick: onCollapse,
+          title: t('action.collapseDetail'),
+          'aria-label': t('action.collapseDetail'),
+          style: railToggleStyle,
+        },
+        '›',
       ),
     ),
     h(
@@ -1507,6 +1628,14 @@ function PaperGraphPanel(props) {
     neighborsOnly: false,
   })
   const abortRef = React.useRef(null)
+  /** Both rails can be collapsed so the canvas gets the whole width; the choice is sticky. */
+  const [rails, setRails] = React.useState(readRails)
+  const setRail = (side, open) =>
+    setRails((current) => {
+      const next = { ...current, [side]: open }
+      writeRails(next)
+      return next
+    })
 
   // One quiet version probe on open: it must never block or break the panel, so
   // every failure path just leaves the chip hidden.
@@ -1658,6 +1787,7 @@ function PaperGraphPanel(props) {
     setError(null)
     setLoading(false)
     setPane('detail')
+    setRail('detail', true)
   }
 
   const onSelect = (id) => {
@@ -1807,7 +1937,18 @@ function PaperGraphPanel(props) {
         versionInfo?.current ? `v${versionInfo.current}` : 'v—',
         versionInfo?.hasUpdate ? t('about.badge') : null,
       ),
-      h(IconButton, { onClick: () => setPane('settings'), title: t('settings.open'), active: pane === 'settings' }, t('settings.open')),
+      h(
+        IconButton,
+        {
+          onClick: () => {
+            setPane('settings')
+            setRail('detail', true)
+          },
+          title: t('settings.open'),
+          active: pane === 'settings',
+        },
+        t('settings.open'),
+      ),
       h(IconButton, { onClick: () => void load(), title: t('panel.refresh') }, t('panel.refresh')),
     ),
     imported
@@ -1875,54 +2016,80 @@ function PaperGraphPanel(props) {
           : h(
               'div',
               { style: { display: 'flex', flex: '1 1 auto', minHeight: 0 } },
-              h(ListPane, {
-                t,
-                tab,
-                setTab,
-                query,
-                setQuery,
-                data,
-                visibleNodes: visibleMatches,
-                selectedId,
-                onSelect,
-                filters,
-                setFilters,
-                edgeTypes: ['citation', 'related', 'prerequisite', 'extends', 'contrasts'],
-              }),
-              h(GraphCanvas, {
-                nodes: visibleNodes,
-                edges: edges.filter((edge) => visibleIdSet.has(edge.source) && visibleIdSet.has(edge.target)),
-                positions,
-                selectedId,
-                pathIds: path?.ids ?? null,
-                neighbors: neighborIds ? [...neighborIds] : null,
-                visibleIds: visibleIdSet,
-                onSelect,
-                onOpen: onSelect,
-                t,
-                exportSignal,
-              }),
-              h(DetailPane, {
-                t,
-                data,
-                selectedId,
-                tab,
-                setTab,
-                pane,
-                setPane,
-                path,
-                pathInfo: {
-                  found: Boolean(path),
-                  fromLabel: pathFrom ? labelOf(pathFrom) : '',
-                  toLabel: pathTo ? labelOf(pathTo) : '',
-                  maxHops: 6,
-                },
-                onSelect,
-                onClearPath: () => {
-                  setPathFrom(null)
-                  setPathTo(null)
-                },
-              }),
+              rails.list
+                ? h(ListPane, {
+                    t,
+                    tab,
+                    setTab,
+                    query,
+                    setQuery,
+                    data,
+                    visibleNodes: visibleMatches,
+                    selectedId,
+                    onSelect,
+                    filters,
+                    setFilters,
+                    edgeTypes: ['citation', 'related', 'prerequisite', 'extends', 'contrasts'],
+                    onCollapse: () => setRail('list', false),
+                  })
+                : null,
+              h(
+                'div',
+                { style: { position: 'relative', display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0 } },
+                h(GraphCanvas, {
+                  nodes: visibleNodes,
+                  edges: edges.filter((edge) => visibleIdSet.has(edge.source) && visibleIdSet.has(edge.target)),
+                  positions,
+                  selectedId,
+                  pathIds: path?.ids ?? null,
+                  neighbors: neighborIds ? [...neighborIds] : null,
+                  visibleIds: visibleIdSet,
+                  onSelect,
+                  onOpen: onSelect,
+                  t,
+                  exportSignal,
+                }),
+                rails.list
+                  ? null
+                  : h(RailHandle, {
+                      side: 'left',
+                      glyph: '›',
+                      label: t('action.expandList'),
+                      onClick: () => setRail('list', true),
+                    }),
+                rails.detail
+                  ? null
+                  : h(RailHandle, {
+                      side: 'right',
+                      glyph: '‹',
+                      label: t('action.expandDetail'),
+                      onClick: () => setRail('detail', true),
+                    }),
+              ),
+              rails.detail
+                ? h(DetailPane, {
+                    t,
+                    data,
+                    selectedId,
+                    tab,
+                    setTab,
+                    pane,
+                    setPane,
+                    path,
+                    pathInfo: {
+                      found: Boolean(path),
+                      fromLabel: pathFrom ? labelOf(pathFrom) : '',
+                      toLabel: pathTo ? labelOf(pathTo) : '',
+                      maxHops: 6,
+                    },
+                    onSelect,
+                    onClearPath: () => {
+                      setPathFrom(null)
+                      setPathTo(null)
+                    },
+                    onCollapse: () => setRail('detail', false),
+                  })
+                : null,
             ),
     h(
       'div',
@@ -1950,6 +2117,7 @@ function PaperGraphPanel(props) {
           onOpenSettings: () => {
             setAddOpen(false)
             setPane('settings')
+            setRail('detail', true)
           },
         })
       : null,
@@ -1961,6 +2129,7 @@ function PaperGraphPanel(props) {
           onOpenSettings: () => {
             setSourceOpen(false)
             setPane('settings')
+            setRail('detail', true)
           },
         })
       : null,
