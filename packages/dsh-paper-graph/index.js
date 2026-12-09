@@ -579,6 +579,24 @@ function registerSourceRoutes(ctx, sourceSettings, hub, importer) {
       },
     })
 
+    registerFetchRoute(connection, 'pdf-status', {
+      path: '/api/paper-graph/pdf-status',
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: async (request) => {
+        try {
+          if (request.method !== 'POST') {
+            return Response.json({ error: `不支持的方法 ${request.method}` }, { status: 405 })
+          }
+          const body = await readJsonBody(request)
+          const resolved = await hub.resolvePdf(body?.item ?? null)
+          return Response.json(resolved, { headers: { 'cache-control': 'no-store' } })
+        } catch (error) {
+          return jsonError(error)
+        }
+      },
+    })
+
     registerFetchRoute(connection, 'import', {
       path: '/api/paper-graph/import',
       methods: ['POST'],

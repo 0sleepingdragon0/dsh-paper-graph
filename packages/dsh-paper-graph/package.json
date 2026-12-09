@@ -1,8 +1,8 @@
 {
   "name": "dsh-paper-graph",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
-  "description": "Turns a local PDF corpus into a queryable paper鈥揷oncept graph and exports an offline galaxy map.",
+  "description": "Turns a local PDF corpus into a queryable paper–concept graph and exports an offline galaxy map.",
   "license": "MIT",
   "author": "0sleepingdragon0",
   "homepage": "https://github.com/0sleepingdragon0/dsh-paper-graph",

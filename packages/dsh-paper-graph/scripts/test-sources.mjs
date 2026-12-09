@@ -203,6 +203,92 @@ await awaitCheck('相同搜索命中缓存，不再请求站点', async () => {
   assert.equal(first.results.length, second.results.length)
 })
 
+await awaitCheck('resolvePdf：条目自带 PDF 直接返回，不联网', async () => {
+  let calls = 0
+  const hub = createSourceHub({
+    config: { sources: { enabled: ['openalex'] } },
+    readCredentials: async () => ({}),
+    fetchImpl: async () => {
+      calls += 1
+      return new Response('{}', { status: 200 })
+    },
+    sleep: async () => {},
+  })
+  const resolved = await hub.resolvePdf({ pdfUrl: 'https://example.org/paper.pdf', doi: '10.1234/x' })
+  assert.deepEqual(resolved, { pdfUrl: 'https://example.org/paper.pdf', via: 'item' })
+  assert.equal(calls, 0)
+})
+
+await awaitCheck('resolvePdf：按 DOI 找 OpenAlex 开放副本并带上 mailto', async () => {
+  let requested = ''
+  const hub = createSourceHub({
+    config: { sources: { enabled: ['openalex'] } },
+    readCredentials: async () => ({ mailto: 'a@b.c' }),
+    fetchImpl: async (url) => {
+      requested = String(url)
+      return new Response(
+        JSON.stringify({ best_oa_location: { pdf_url: 'https://repo.example/x.pdf' }, open_access: { oa_url: 'https://landing.example/x' } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    },
+    sleep: async () => {},
+  })
+  const resolved = await hub.resolvePdf({ doi: 'https://doi.org/10.1234/ABC' })
+  assert.equal(resolved.pdfUrl, 'https://repo.example/x.pdf')
+  assert.equal(resolved.via, 'openalex')
+  assert.ok(requested.includes('/works/https://doi.org/10.1234/ABC'), requested)
+  assert.ok(requested.includes('mailto=a%40b.c'), requested)
+})
+
+await awaitCheck('resolvePdf：没有 DOI 或查不到时安静返回空', async () => {
+  let calls = 0
+  const hub = createSourceHub({
+    config: { sources: { enabled: ['openalex'] } },
+    readCredentials: async () => ({}),
+    fetchImpl: async () => {
+      calls += 1
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })
+    },
+    sleep: async () => {},
+  })
+  assert.deepEqual(await hub.resolvePdf({ title: 'only a title' }), { pdfUrl: null, via: null })
+  assert.equal(calls, 0)
+  assert.deepEqual(await hub.resolvePdf({ doi: '10.5555/zzz' }), { pdfUrl: null, via: null })
+  assert.equal(calls, 1)
+})
+
+await awaitCheck('resolvePdf：拒绝落地页，改取 locations 里的 PDF', async () => {
+  const hub = createSourceHub({
+    config: { sources: { enabled: ['openalex'] } },
+    readCredentials: async () => ({}),
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          best_oa_location: null,
+          open_access: { oa_url: 'https://publisher.example/article/42' },
+          locations: [{ pdf_url: 'https://repo.example/42.pdf' }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    sleep: async () => {},
+  })
+  assert.deepEqual(await hub.resolvePdf({ doi: '10.1234/landing' }), { pdfUrl: 'https://repo.example/42.pdf', via: 'openalex' })
+})
+
+await awaitCheck('resolvePdf：只有落地页时安静返回空', async () => {
+  const hub = createSourceHub({
+    config: { sources: { enabled: ['openalex'] } },
+    readCredentials: async () => ({}),
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ open_access: { oa_url: 'https://hal.example/hal-123' } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    sleep: async () => {},
+  })
+  assert.deepEqual(await hub.resolvePdf({ doi: '10.1234/paywalled' }), { pdfUrl: null, via: null })
+})
+
 // A burst limit is often just a short window (arXiv sends bare 429s), so one
 // polite retry after `Retry-After` is worth it — but a second 429 must give up
 // instead of hammering the site.

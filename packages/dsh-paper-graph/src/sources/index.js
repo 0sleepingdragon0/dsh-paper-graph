@@ -140,6 +140,58 @@ export function createSourceHub({
     }
   }
 
+  const OPENALEX_WORKS = 'https://api.openalex.org/works/'
+
+  /**
+   * Answers "can this result be downloaded?" for the detail card.
+   *
+   * A result that already carries a PDF link is done. Otherwise the DOI is
+   * looked up in OpenAlex, which aggregates the open-access locations the
+   * publishers themselves publish — that is how a Crossref hit (metadata only)
+   * turns into a downloadable paper. A miss is not an error: the card has to
+   * keep working for paywalled items.
+   */
+  async function resolvePdf(item) {
+    const direct = typeof item?.pdfUrl === 'string' ? item.pdfUrl.trim() : ''
+    if (/^https?:\/\//i.test(direct)) return { pdfUrl: direct, via: 'item' }
+
+    const doi = String(item?.doi ?? '')
+      .trim()
+      .replace(/^https?:\/\/(dx\.)?doi\.org\//i, '')
+    if (doi === '' || !/^10\.\d{4,9}\//.test(doi)) return { pdfUrl: null, via: null }
+
+    const raw = await credentialPayload()
+    const mailto = typeof raw.mailto === 'string' ? raw.mailto.trim() : ''
+    const url = `${OPENALEX_WORKS}https://doi.org/${doi}${mailto ? `?mailto=${encodeURIComponent(mailto)}` : ''}`
+    try {
+      const json = await http.fetchJson({
+        sourceId: 'openalex',
+        url,
+        minIntervalMs: 1000,
+        timeoutMs: 20000,
+        cacheKey: `openalex:doi:${doi}:${mailto}`,
+        cacheTtlMs: Math.max(300000, cacheTtlMs),
+      })
+      const locations = Array.isArray(json?.locations) ? json.locations : []
+      // `pdf_url` is the publisher's own "this is a PDF" field, so it is trusted;
+      // `oa_url` often points at a landing page, so it only counts when it looks
+      // like a PDF.
+      const candidates = [
+        json?.best_oa_location?.pdf_url,
+        ...locations.map((location) => location?.pdf_url),
+        json?.open_access?.oa_url,
+      ]
+      for (const candidate of candidates) {
+        if (typeof candidate !== 'string' || !/^https?:\/\//i.test(candidate)) continue
+        if (candidate === json?.open_access?.oa_url && !/\.pdf($|[?#])/i.test(candidate)) continue
+        return { pdfUrl: candidate, via: 'openalex' }
+      }
+      return { pdfUrl: null, via: null }
+    } catch {
+      return { pdfUrl: null, via: null }
+    }
+  }
+
   return {
     http,
     browser,
@@ -149,5 +201,6 @@ export function createSourceHub({
     browserStatus: () => (browser?.status ? browser.status() : null),
     search,
     probe,
+    resolvePdf,
   }
 }

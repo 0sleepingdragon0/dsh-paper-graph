@@ -346,6 +346,19 @@ const DICT = {
     'source.state.metadata-only': '仅元数据',
     'source.state.duplicate': '已在图中',
     'source.state.failed': '失败',
+    'source.state.done': '已完成',
+    'source.detail': '点开看详情',
+    'source.abstractLabel': '摘要',
+    'source.links': '链接',
+    'source.pageLink': '原文页',
+    'source.doiLink': 'DOI',
+    'source.checkingPdf': '正在查找开放副本…',
+    'source.pdfReady': '有全文 · 可直接下载',
+    'source.pdfFound': '已找到开放副本',
+    'source.pdfNone': '没有可下载的全文',
+    'source.download': '下载并导入（会调用模型）',
+    'source.downloading': '下载中…',
+    'source.downloadError': '下载失败：{message}',
     'source.error': '检索失败：{message}',
     'detail.source': '来源：{site}',
     'detail.metadataOnly': '这篇只从站点拿到了元数据，还没有全文：把 PDF 补进论文目录后重新索引，才会抽出概念与出处。',
@@ -582,6 +595,19 @@ const DICT = {
     'source.state.metadata-only': 'metadata only',
     'source.state.duplicate': 'already in graph',
     'source.state.failed': 'failed',
+    'source.state.done': 'done',
+    'source.detail': 'click for details',
+    'source.abstractLabel': 'Abstract',
+    'source.links': 'Links',
+    'source.pageLink': 'paper page',
+    'source.doiLink': 'DOI',
+    'source.checkingPdf': 'Looking for an open copy…',
+    'source.pdfReady': 'full text · downloadable',
+    'source.pdfFound': 'open copy found',
+    'source.pdfNone': 'no downloadable full text',
+    'source.download': 'Download and import (runs the model)',
+    'source.downloading': 'downloading…',
+    'source.downloadError': 'Download failed: {message}',
     'source.error': 'Search failed: {message}',
     'detail.source': 'Source: {site}',
     'detail.metadataOnly': 'Only metadata came from the site — no full text yet. Add the PDF to a paper directory and reindex to extract concepts and quotes.',
@@ -1641,6 +1667,10 @@ function SourceSearchDialog({ t, onClose, onImported, onOpenSettings }) {
   const [importing, setImporting] = React.useState(false)
   const [report, setReport] = React.useState(null)
   const [jobs, setJobs] = React.useState([])
+  const [expandedKey, setExpandedKey] = React.useState(null)
+  const [pdfState, setPdfState] = React.useState({})
+  const [downloadingKey, setDownloadingKey] = React.useState(null)
+  const [itemReports, setItemReports] = React.useState({})
 
   React.useEffect(() => {
     let cancelled = false
@@ -1787,6 +1817,78 @@ function SourceSearchDialog({ t, onClose, onImported, onOpenSettings }) {
 
   const toggle = (key) => setPicked((current) => ({ ...current, [key]: !current[key] }))
 
+  const itemKey = (item) => item.sourceKey ?? item.title
+
+  const rememberPdf = (key, value) => setPdfState((current) => ({ ...current, [key]: value }))
+
+  /** Looks for an open-access copy; a miss is not an error. */
+  const checkPdf = async (item) => {
+    const key = itemKey(item)
+    if (pdfState[key]?.state === 'checking') return
+    if (item.pdfUrl) {
+      rememberPdf(key, { state: 'yes', pdfUrl: item.pdfUrl, via: 'item' })
+      return
+    }
+    rememberPdf(key, { state: 'checking' })
+    try {
+      const response = await fetch('/api/paper-graph/pdf-status', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ sourceId: siteId, item }),
+      })
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok || payload?.error) throw new Error(payload?.error ?? `HTTP ${response.status}`)
+      rememberPdf(key, payload?.pdfUrl ? { state: 'yes', pdfUrl: payload.pdfUrl, via: payload.via } : { state: 'no' })
+    } catch {
+      rememberPdf(key, { state: 'no' })
+    }
+  }
+
+  const toggleExpanded = (item) => {
+    const key = itemKey(item)
+    setExpandedKey((current) => (current === key ? null : key))
+    if (expandedKey !== key && !pdfState[key]) void checkPdf(item)
+  }
+
+  /** Downloads and indexes exactly one result, outside the checkbox flow. */
+  const downloadOne = async (item) => {
+    const key = itemKey(item)
+    const known = pdfState[key]
+    const pdfUrl = known?.pdfUrl ?? item.pdfUrl ?? null
+    setDownloadingKey(key)
+    setItemReports((current) => ({ ...current, [key]: { status: 'downloading' } }))
+    setError(null)
+    try {
+      const response = await fetch('/api/paper-graph/import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({
+          sourceId: siteId,
+          dir,
+          items: [pdfUrl && pdfUrl !== item.pdfUrl ? { ...item, pdfUrl } : item],
+        }),
+      })
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok || payload?.error) throw new Error(payload?.error ?? `HTTP ${response.status}`)
+      const result = payload.results?.[0] ?? { status: 'failed', reason: '空响应' }
+      setItemReports((current) => ({
+        ...current,
+        [key]: { status: result.status, reason: result.reason ?? null, jobId: result.job?.id ?? null },
+      }))
+      if (result.status === 'queued' && result.job?.id) {
+        setJobs((current) => [...current, result.job])
+        setPdfState((current) => ({ ...current, [key]: known?.pdfUrl ? known : { state: 'yes', pdfUrl: pdfUrl ?? '', via: 'item' } }))
+        setResults((current) => current.map((entry) => (itemKey(entry) === key ? { ...entry, pdfUrl: pdfUrl ?? entry.pdfUrl } : entry)))
+      } else {
+        onImported?.()
+      }
+    } catch (cause) {
+      setItemReports((current) => ({ ...current, [key]: { status: 'failed', reason: cause?.message ?? String(cause) } }))
+    } finally {
+      setDownloadingKey(null)
+    }
+  }
+
   const body = () => {
     if (!ready) return h('div', { style: sourceMutedStyle }, t('source.loading'))
     if (loadError) return h('div', { style: { ...sourceMutedStyle, color: 'var(--dsw-alias-state-error-primary)' } }, t('source.loadError', { message: loadError }))
@@ -1856,39 +1958,132 @@ function SourceSearchDialog({ t, onClose, onImported, onOpenSettings }) {
         results.length === 0 && !searching
           ? h('div', { style: sourceMutedStyle }, t('source.empty'))
           : results.map((item) => {
-              const key = item.sourceKey ?? item.title
+              const key = itemKey(item)
+              const open = expandedKey === key
+              const pdf = pdfState[key]
+              const report = itemReports[key]
+              const job = report?.jobId ? jobs.find((entry) => entry.id === report.jobId) : null
+              let reportLine = null
+              if (report) {
+                if (report.status === 'downloading') reportLine = t('source.downloading')
+                else if (report.status === 'queued') {
+                  reportLine =
+                    job?.state === 'done'
+                      ? `${t('source.state.queued')} → ${t('source.state.done')}`
+                      : job?.state === 'failed'
+                        ? `${t('source.state.failed')}${job.error ? `：${job.error}` : ''}`
+                        : t('source.state.queued')
+                } else reportLine = `${t(`source.state.${report.status}`)}${report.reason ? `：${report.reason}` : ''}`
+              }
+              const canDownload = pdf?.state === 'yes' && Boolean(pdf.pdfUrl)
               return h(
-                'label',
+                'div',
                 {
                   key,
                   style: {
                     display: 'flex',
-                    gap: 8,
-                    alignItems: 'flex-start',
+                    flexDirection: 'column',
+                    gap: 6,
                     padding: 8,
-                    border: '1px solid var(--dsw-alias-border-l2)',
+                    border: `1px solid ${open ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l2)'}`,
                     borderRadius: 8,
                     background: 'var(--dsw-alias-bg-base)',
-                    cursor: 'pointer',
                   },
                 },
-                h('input', { type: 'checkbox', checked: Boolean(picked[key]), onChange: () => toggle(key) }),
                 h(
                   'div',
-                  { style: { display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 } },
-                  h('div', { style: { fontSize: 12, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' } }, item.title),
+                  { style: { display: 'flex', gap: 8, alignItems: 'flex-start' } },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: Boolean(picked[key]),
+                    onChange: () => toggle(key),
+                    onClick: (event) => event.stopPropagation(),
+                  }),
                   h(
                     'div',
-                    { style: sourceMutedStyle },
-                    [item.authors?.slice(0, 3).join(', '), item.year, item.venue].filter(Boolean).join(' · '),
-                  ),
-                  h(
-                    'div',
-                    { style: { display: 'flex', gap: 6, alignItems: 'center' } },
-                    item.pdfUrl ? h(SiteBadge, { tone: 'ok' }, t('source.hasPdf')) : h(SiteBadge, { tone: 'warn' }, t('source.noPdf')),
-                    item.doi ? h('span', { style: sourceMutedStyle }, `DOI ${item.doi}`) : null,
+                    {
+                      onClick: () => toggleExpanded(item),
+                      style: { display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: 1, cursor: 'pointer' },
+                    },
+                    h(
+                      'div',
+                      { style: { display: 'flex', gap: 6, alignItems: 'baseline' } },
+                      h('div', { style: { fontSize: 12, fontWeight: 600, color: 'var(--dsw-alias-label-primary)', flex: 1 } }, item.title),
+                      h('span', { style: { ...sourceMutedStyle, flexShrink: 0 } }, open ? '▾' : '▸'),
+                    ),
+                    h(
+                      'div',
+                      { style: sourceMutedStyle },
+                      [item.authors?.slice(0, 3).join(', '), item.year, item.venue].filter(Boolean).join(' · '),
+                    ),
+                    h(
+                      'div',
+                      { style: { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' } },
+                      pdf?.state === 'yes'
+                        ? h(SiteBadge, { tone: 'ok' }, t('source.hasPdf'))
+                        : pdf?.state === 'no'
+                          ? h(SiteBadge, { tone: 'warn' }, t('source.noPdf'))
+                          : item.pdfUrl
+                            ? h(SiteBadge, { tone: 'ok' }, t('source.hasPdf'))
+                            : h(SiteBadge, { tone: 'warn' }, t('source.noPdf')),
+                      item.doi ? h('span', { style: sourceMutedStyle }, `DOI ${item.doi}`) : null,
+                      open ? null : h('span', { style: { ...sourceMutedStyle, marginLeft: 'auto' } }, t('source.detail')),
+                    ),
                   ),
                 ),
+                open
+                  ? h(
+                      'div',
+                      { style: { display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 3, borderTop: '1px dashed var(--dsw-alias-border-l2)', paddingTop: 6 } },
+                      item.abstract
+                        ? h(
+                            'div',
+                            { style: { display: 'flex', flexDirection: 'column', gap: 2 } },
+                            h('div', { style: { fontSize: 11, fontWeight: 600 } }, t('source.abstractLabel')),
+                            h('div', { style: { ...sourceMutedStyle, maxHeight: 120, overflowY: 'auto', whiteSpace: 'pre-wrap' } }, item.abstract),
+                          )
+                        : null,
+                      h(
+                        'div',
+                        { style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' } },
+                        item.pageUrl
+                          ? h('a', { href: item.pageUrl, target: '_blank', rel: 'noreferrer', style: { ...sourceMutedStyle, color: 'var(--dsw-alias-brand-primary)' } }, t('source.pageLink'))
+                          : null,
+                        item.doi
+                          ? h(
+                              'a',
+                              { href: `https://doi.org/${item.doi}`, target: '_blank', rel: 'noreferrer', style: { ...sourceMutedStyle, color: 'var(--dsw-alias-brand-primary)' } },
+                              t('source.doiLink'),
+                            )
+                          : null,
+                      ),
+                      h(
+                        'div',
+                        { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+                        h(
+                          'div',
+                          { style: sourceMutedStyle },
+                          pdf?.state === 'checking'
+                            ? t('source.checkingPdf')
+                            : canDownload
+                              ? `${pdf.via === 'openalex' ? t('source.pdfFound') : t('source.pdfReady')}`
+                              : t('source.pdfNone'),
+                        ),
+                        canDownload
+                          ? h(
+                              PrimaryButton,
+                              {
+                                primary: true,
+                                disabled: downloadingKey === key || importing,
+                                onClick: () => void downloadOne(item),
+                              },
+                              downloadingKey === key ? t('source.downloading') : t('source.download'),
+                            )
+                          : null,
+                      ),
+                      reportLine ? h('div', { style: sourceMutedStyle }, reportLine) : null,
+                    )
+                  : null,
               )
             }),
         results.length > 0 && (hasMore || page > 1)
