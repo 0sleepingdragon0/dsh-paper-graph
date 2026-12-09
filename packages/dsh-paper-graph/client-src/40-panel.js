@@ -24,6 +24,34 @@ function writeRails(state) {
   }
 }
 
+/**
+ * Old payloads (a snapshot bundled before 0.3.0, an imported JSON, or a Host
+ * process that has not reloaded yet) carry no paper↔concept edge. The paper
+ * details already list the concepts, so synthesise the bipartite links here
+ * instead of rendering two disconnected halves. A payload that already has
+ * `conceptOf` edges is passed through untouched.
+ */
+function ensureConceptLinks(data) {
+  const base = data?.edges ?? []
+  if (base.some((edge) => edge.type === 'conceptOf')) return base
+  const known = new Set((data?.nodes ?? []).map((node) => node.id))
+  const links = []
+  for (const [paperId, detail] of Object.entries(data?.details ?? {})) {
+    if (detail?.kind !== 'paper' || !known.has(paperId)) continue
+    for (const concept of detail.concepts ?? []) {
+      if (!concept?.id || !known.has(concept.id)) continue
+      links.push({
+        id: `cp_${paperId}_${concept.id}`,
+        source: paperId,
+        target: concept.id,
+        type: 'conceptOf',
+        role: concept.role ?? 'uses',
+      })
+    }
+  }
+  return links.length ? [...base, ...links] : base
+}
+
 /** Compact collapse button; the matching handle brings the rail back. */
 const railToggleStyle = {
   flex: '0 0 auto',
@@ -1624,7 +1652,7 @@ function PaperGraphPanel(props) {
     maxBound: 0,
     minYear: 0,
     maxYear: 0,
-    edgeTypes: { citation: true, related: true, prerequisite: true, extends: true, contrasts: true },
+    edgeTypes: { citation: true, conceptOf: true, related: true, prerequisite: true, extends: true, contrasts: true },
     neighborsOnly: false,
   })
   const abortRef = React.useRef(null)
@@ -1717,7 +1745,9 @@ function PaperGraphPanel(props) {
   }, [locale])
 
   const nodes = data?.nodes ?? []
-  const allEdges = data?.edges ?? []
+  // A snapshot built before the bipartite edge existed still lists a paper's
+  // concepts in its details; synthesise the links so the two halves connect.
+  const allEdges = React.useMemo(() => ensureConceptLinks(data), [data])
 
   const positions = React.useMemo(() => (nodes.length ? computeLayout(nodes, allEdges) : new Map()), [nodes, allEdges])
 
@@ -2029,7 +2059,7 @@ function PaperGraphPanel(props) {
                     onSelect,
                     filters,
                     setFilters,
-                    edgeTypes: ['citation', 'related', 'prerequisite', 'extends', 'contrasts'],
+                    edgeTypes: ['citation', 'conceptOf', 'related', 'prerequisite', 'extends', 'contrasts'],
                     onCollapse: () => setRail('list', false),
                   })
                 : null,

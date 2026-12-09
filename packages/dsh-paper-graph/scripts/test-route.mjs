@@ -7,19 +7,25 @@
 import { apply } from '../index.js'
 import { paperIdFor } from '../src/ids.js'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+
+// The route reports the package version, so read it instead of pinning a copy
+// here: a version bump must not require a test edit.
+const CURRENT_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 
 const papersDir = await mkdtemp(path.join(tmpdir(), 'pg-route-'))
 
 // Version checks probe three public endpoints. Stub fetch before `apply` runs so
 // the service captures the stub, the test stays offline, and the result does not
-// drift with whatever npm shipped today.
-const STUB_VERSION = '0.2.0'
+// drift with whatever npm shipped today. The stub always advertises a far newer
+// major so "an update is available" never depends on the package version.
+const STUB_VERSION = '99.0.0'
 globalThis.fetch = async (url) => {
   const href = String(url)
   if (href.includes('registry.npmjs.org')) {
-    return new Response(JSON.stringify({ version: STUB_VERSION, dist: { tarball: 'https://example.org/dsh-paper-graph-0.2.0.tgz' } }), { status: 200 })
+    return new Response(JSON.stringify({ version: STUB_VERSION, dist: { tarball: `https://example.org/dsh-paper-graph-${STUB_VERSION}.tgz` } }), { status: 200 })
   }
   if (href.includes('api.github.com')) {
     return new Response(JSON.stringify({ tag_name: 'v0.1.5', html_url: 'https://example.org/release' }), { status: 200 })
@@ -237,6 +243,13 @@ check(
   'payload reports the route status so a broken settings route is diagnosable',
   payload.meta?.routes?.graph === 'ok' && payload.meta?.routes?.settings === 'ok' && payload.meta?.routes?.demo === 'ok',
   JSON.stringify(payload.meta?.routes),
+)
+check(
+  'payload links the paper to the concepts it uses',
+  payload.edges.some(
+    (edge) => edge.type === 'conceptOf' && edge.source === 'p_attention' && edge.target === 'c_transformer' && edge.role === 'defines',
+  ),
+  JSON.stringify(payload.edges.filter((edge) => edge.type === 'conceptOf')),
 )
 check(
   'concept edge ends survive even when the peer is absent',
@@ -492,7 +505,7 @@ const versionGet = routes.find((route) => route.path === '/api/paper-graph/versi
 check('registers the version route', Boolean(versionGet), versionGet?.path)
 check('version route is GET only', versionGet?.methods?.join(',') === 'GET', versionGet?.methods?.join(','))
 const versionPayload = await (await versionGet.fetch(new Request('http://127.0.0.1/api/paper-graph/version?force=1'))).json()
-check('version route reports the running version', versionPayload.current === '0.1.0', versionPayload.current)
+check('version route reports the running version', versionPayload.current === CURRENT_VERSION, versionPayload.current)
 check('version route picks the newest channel', versionPayload.latest === STUB_VERSION && versionPayload.channel === 'npm', JSON.stringify({ latest: versionPayload.latest, channel: versionPayload.channel }))
 check('version route reports an available update', versionPayload.hasUpdate === true, String(versionPayload.hasUpdate))
 check('version route reports the market as missing', versionPayload.market?.available === false, JSON.stringify(versionPayload.market))
@@ -503,7 +516,7 @@ check('version route rejects other methods', versionPut.status === 405, String(v
 const updateRoute = routes.find((route) => route.path === '/api/paper-graph/update')
 check('registers one update route for GET and POST', updateRoute?.methods?.join(',') === 'GET,POST', updateRoute?.methods?.join(','))
 const updateInfo = await (await updateRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/update'))).json()
-check('update route reports the current version', updateInfo.current === '0.1.0' && updateInfo.hasUpdate === true, JSON.stringify({ current: updateInfo.current, hasUpdate: updateInfo.hasUpdate }))
+check('update route reports the current version', updateInfo.current === CURRENT_VERSION && updateInfo.hasUpdate === true, JSON.stringify({ current: updateInfo.current, hasUpdate: updateInfo.hasUpdate }))
 const updateFallback = await (await updateRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/update', { method: 'POST', body: '{}' }))).json()
 check('update falls back to a command without the market', updateFallback.ok === false && updateFallback.reason === 'market_unverified', JSON.stringify(updateFallback))
 check('update fallback carries a runnable command', String(updateFallback.install?.command ?? '').includes('dsh-paper-graph'), updateFallback.install?.command)

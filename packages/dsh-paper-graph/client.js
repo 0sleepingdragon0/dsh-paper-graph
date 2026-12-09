@@ -115,6 +115,7 @@ const DICT = {
     'filter.neighbors': '仅看选中节点的邻居',
     'filter.reset': '清除选择',
     'edge.citation': '引文',
+    'edge.conceptOf': '论文·概念',
     'edge.related': '相关',
     'edge.prerequisite': '前置',
     'edge.extends': '发展',
@@ -335,6 +336,7 @@ const DICT = {
     'filter.neighbors': 'Only neighbours of the selection',
     'filter.reset': 'Clear selection',
     'edge.citation': 'citation',
+    'edge.conceptOf': 'used concepts',
     'edge.related': 'related',
     'edge.prerequisite': 'prerequisite',
     'edge.extends': 'extends',
@@ -569,8 +571,10 @@ function computeLayout(nodes, edges, options = {}) {
   for (let i = 0; i < count; i += 1) {
     const node = nodes[i]
     const angle = hashUnit(node.id) * Math.PI * 2
-    // Papers sit a little outside concepts, which keeps the silhouette readable.
-    const spread = node.kind === 'paper' ? 0.75 : 0.5
+    // Papers start mixed into the concept cloud: the concept-of links then pull
+    // each paper toward the concepts it uses, so the two halves interlock
+    // instead of sitting in two visibly separate rings.
+    const spread = node.kind === 'paper' ? 0.55 : 0.5
     const wobble = 0.55 + hashUnit(`${node.id}/r`) * 0.45
     xs[i] = Math.cos(angle) * radius * spread * wobble
     ys[i] = Math.sin(angle) * radius * spread * wobble
@@ -757,6 +761,7 @@ function selectionNeighbors(edges, selectedId) {
  */
 const EDGE_COLORS = {
   citation: '--dsw-alias-label-tertiary',
+  conceptOf: '--dsw-alias-brand-primary',
   related: '--dsw-alias-state-warn-primary',
   prerequisite: '--dsw-alias-state-success-primary',
   extends: '--dsw-alias-brand-primary',
@@ -872,7 +877,7 @@ function GraphCanvas(props) {
           : selectedId
             ? edge.source === selectedId || edge.target === selectedId
             : false
-      const alphaBase = edge.type === 'citation' ? 0.34 : 0.42
+      const alphaBase = edge.type === 'citation' ? 0.34 : edge.type === 'conceptOf' ? 0.22 : 0.42
       const alpha = active
         ? 0.95
         : selectionSet
@@ -883,7 +888,7 @@ function GraphCanvas(props) {
       const sa = toScreen(a)
       const sb = toScreen(b)
       ctx.strokeStyle = withAlpha(palette.colors[edge.type] ?? palette.edge, alpha)
-      ctx.lineWidth = edge.type === 'citation' ? 1 : Math.max(0.8, view.k * 0.9)
+      ctx.lineWidth = edge.type === 'citation' ? 1 : edge.type === 'conceptOf' ? 0.7 : Math.max(0.8, view.k * 0.9)
       ctx.beginPath()
       ctx.moveTo(sa.x, sa.y)
       ctx.lineTo(sb.x, sb.y)
@@ -919,7 +924,7 @@ function GraphCanvas(props) {
       const dim = pathSet ? !onPath : selectionSet ? ghosted : focusSet ? !near : false
       const fill = node.kind === 'paper' ? palette.paper : palette.concept
       ctx.beginPath()
-      ctx.globalAlpha = ghosted ? 0.05 : dim ? 0.22 : 1
+      ctx.globalAlpha = ghosted ? 0.12 : dim ? 0.22 : 1
       ctx.fillStyle = fill
       ctx.arc(screen.x, screen.y, radius, 0, Math.PI * 2)
       ctx.fill()
@@ -938,8 +943,13 @@ function GraphCanvas(props) {
       ctx.globalAlpha = 1
       if (hoverRef.current === node.id) {
         labelNodes.push({ node, screen, radius, force: true })
-      } else if (drawLabels && !ghosted && (isSelected || onPath || (selectionSet !== null && selectionSet.has(node.id)) || (node.degree ?? 0) >= 4)) {
-        labelNodes.push({ node, screen, radius, force: false })
+      } else {
+        // Hub concepts keep a very faint label while ghosted so a paper
+        // selection still reads as "these concepts are around, just dimmed".
+        const faintLabel = ghosted && (node.degree ?? 0) >= 8
+        if (drawLabels && (!ghosted || faintLabel) && (isSelected || onPath || (selectionSet !== null && selectionSet.has(node.id)) || (node.degree ?? 0) >= 4)) {
+          labelNodes.push({ node, screen, radius, force: false, faint: faintLabel })
+        }
       }
     }
 
@@ -951,9 +961,13 @@ function GraphCanvas(props) {
       const x = item.screen.x + item.radius + 6
       const y = item.screen.y
       ctx.lineWidth = 3
-      ctx.strokeStyle = withAlpha(palette.background, 0.85)
+      ctx.strokeStyle = withAlpha(palette.background, item.faint ? 0.45 : 0.85)
       ctx.strokeText(text, x, y)
-      ctx.fillStyle = item.force ? palette.label : withAlpha(palette.label, 0.82)
+      ctx.fillStyle = item.force
+        ? palette.label
+        : item.faint
+          ? withAlpha(palette.label, 0.26)
+          : withAlpha(palette.label, 0.82)
       ctx.fillText(text, x, y)
     }
   }, [edges, nodes, pathIds, positions, selectedId, neighbors, visibleIds, selectionFocus])
@@ -2059,6 +2073,34 @@ function writeRails(state) {
   } catch {
     // a blocked storage keeps the choice for this session only
   }
+}
+
+/**
+ * Old payloads (a snapshot bundled before 0.3.0, an imported JSON, or a Host
+ * process that has not reloaded yet) carry no paper↔concept edge. The paper
+ * details already list the concepts, so synthesise the bipartite links here
+ * instead of rendering two disconnected halves. A payload that already has
+ * `conceptOf` edges is passed through untouched.
+ */
+function ensureConceptLinks(data) {
+  const base = data?.edges ?? []
+  if (base.some((edge) => edge.type === 'conceptOf')) return base
+  const known = new Set((data?.nodes ?? []).map((node) => node.id))
+  const links = []
+  for (const [paperId, detail] of Object.entries(data?.details ?? {})) {
+    if (detail?.kind !== 'paper' || !known.has(paperId)) continue
+    for (const concept of detail.concepts ?? []) {
+      if (!concept?.id || !known.has(concept.id)) continue
+      links.push({
+        id: `cp_${paperId}_${concept.id}`,
+        source: paperId,
+        target: concept.id,
+        type: 'conceptOf',
+        role: concept.role ?? 'uses',
+      })
+    }
+  }
+  return links.length ? [...base, ...links] : base
 }
 
 /** Compact collapse button; the matching handle brings the rail back. */
@@ -3661,7 +3703,7 @@ function PaperGraphPanel(props) {
     maxBound: 0,
     minYear: 0,
     maxYear: 0,
-    edgeTypes: { citation: true, related: true, prerequisite: true, extends: true, contrasts: true },
+    edgeTypes: { citation: true, conceptOf: true, related: true, prerequisite: true, extends: true, contrasts: true },
     neighborsOnly: false,
   })
   const abortRef = React.useRef(null)
@@ -3754,7 +3796,9 @@ function PaperGraphPanel(props) {
   }, [locale])
 
   const nodes = data?.nodes ?? []
-  const allEdges = data?.edges ?? []
+  // A snapshot built before the bipartite edge existed still lists a paper's
+  // concepts in its details; synthesise the links so the two halves connect.
+  const allEdges = React.useMemo(() => ensureConceptLinks(data), [data])
 
   const positions = React.useMemo(() => (nodes.length ? computeLayout(nodes, allEdges) : new Map()), [nodes, allEdges])
 
@@ -4066,7 +4110,7 @@ function PaperGraphPanel(props) {
                     onSelect,
                     filters,
                     setFilters,
-                    edgeTypes: ['citation', 'related', 'prerequisite', 'extends', 'contrasts'],
+                    edgeTypes: ['citation', 'conceptOf', 'related', 'prerequisite', 'extends', 'contrasts'],
                     onCollapse: () => setRail('list', false),
                   })
                 : null,

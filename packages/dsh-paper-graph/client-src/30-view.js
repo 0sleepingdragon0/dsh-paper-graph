@@ -5,6 +5,7 @@
  */
 const EDGE_COLORS = {
   citation: '--dsw-alias-label-tertiary',
+  conceptOf: '--dsw-alias-brand-primary',
   related: '--dsw-alias-state-warn-primary',
   prerequisite: '--dsw-alias-state-success-primary',
   extends: '--dsw-alias-brand-primary',
@@ -120,7 +121,7 @@ function GraphCanvas(props) {
           : selectedId
             ? edge.source === selectedId || edge.target === selectedId
             : false
-      const alphaBase = edge.type === 'citation' ? 0.34 : 0.42
+      const alphaBase = edge.type === 'citation' ? 0.34 : edge.type === 'conceptOf' ? 0.22 : 0.42
       const alpha = active
         ? 0.95
         : selectionSet
@@ -131,7 +132,7 @@ function GraphCanvas(props) {
       const sa = toScreen(a)
       const sb = toScreen(b)
       ctx.strokeStyle = withAlpha(palette.colors[edge.type] ?? palette.edge, alpha)
-      ctx.lineWidth = edge.type === 'citation' ? 1 : Math.max(0.8, view.k * 0.9)
+      ctx.lineWidth = edge.type === 'citation' ? 1 : edge.type === 'conceptOf' ? 0.7 : Math.max(0.8, view.k * 0.9)
       ctx.beginPath()
       ctx.moveTo(sa.x, sa.y)
       ctx.lineTo(sb.x, sb.y)
@@ -167,7 +168,7 @@ function GraphCanvas(props) {
       const dim = pathSet ? !onPath : selectionSet ? ghosted : focusSet ? !near : false
       const fill = node.kind === 'paper' ? palette.paper : palette.concept
       ctx.beginPath()
-      ctx.globalAlpha = ghosted ? 0.05 : dim ? 0.22 : 1
+      ctx.globalAlpha = ghosted ? 0.12 : dim ? 0.22 : 1
       ctx.fillStyle = fill
       ctx.arc(screen.x, screen.y, radius, 0, Math.PI * 2)
       ctx.fill()
@@ -186,8 +187,13 @@ function GraphCanvas(props) {
       ctx.globalAlpha = 1
       if (hoverRef.current === node.id) {
         labelNodes.push({ node, screen, radius, force: true })
-      } else if (drawLabels && !ghosted && (isSelected || onPath || (selectionSet !== null && selectionSet.has(node.id)) || (node.degree ?? 0) >= 4)) {
-        labelNodes.push({ node, screen, radius, force: false })
+      } else {
+        // Hub concepts keep a very faint label while ghosted so a paper
+        // selection still reads as "these concepts are around, just dimmed".
+        const faintLabel = ghosted && (node.degree ?? 0) >= 8
+        if (drawLabels && (!ghosted || faintLabel) && (isSelected || onPath || (selectionSet !== null && selectionSet.has(node.id)) || (node.degree ?? 0) >= 4)) {
+          labelNodes.push({ node, screen, radius, force: false, faint: faintLabel })
+        }
       }
     }
 
@@ -199,9 +205,13 @@ function GraphCanvas(props) {
       const x = item.screen.x + item.radius + 6
       const y = item.screen.y
       ctx.lineWidth = 3
-      ctx.strokeStyle = withAlpha(palette.background, 0.85)
+      ctx.strokeStyle = withAlpha(palette.background, item.faint ? 0.45 : 0.85)
       ctx.strokeText(text, x, y)
-      ctx.fillStyle = item.force ? palette.label : withAlpha(palette.label, 0.82)
+      ctx.fillStyle = item.force
+        ? palette.label
+        : item.faint
+          ? withAlpha(palette.label, 0.26)
+          : withAlpha(palette.label, 0.82)
       ctx.fillText(text, x, y)
     }
   }, [edges, nodes, pathIds, positions, selectedId, neighbors, visibleIds, selectionFocus])

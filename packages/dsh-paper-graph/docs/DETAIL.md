@@ -92,7 +92,8 @@ packages/dsh-paper-graph/
 - 注册：`sidebar.panellist` 里注册 `{ id: 'paper-graph', order: 30, label }`（点击时 layout 用同一 id `selectPanel`），`main` 里注册 `{ name: 'main', key: 'paper-graph', inject: () => ({ t }) }`。不替换应用根，不往 `document.body` 追加节点。
 - 样式：只用 `--dsw-alias-*` 主题 token（`bg-base/bg-layer-1/bg-layer-2/border-l1/border-l2/brand-primary/label-primary|secondary|tertiary` 等），明暗主题随 DSH 切换；文案走 `ctx.locale.getLocale()` + 自带的扁平字典，不依赖 Client 包。
 - 画布：自写 canvas 2d（不引第三方图库）——确定性力导向布局（FNV-1a 种子、网格采样斥力 + 弹簧 + 中心引力）、滚轮以光标为中心缩放、拖拽平移、点选、双击、悬停标签、路径与邻居高亮置灰、引文箭头、导出 PNG。大图按度数裁剪，`maxNodes` 与工具导出共用配置。
-- 点选聚焦：点中一个节点后，只有它和它的**一跳邻居**保持清晰（标签也只为这些节点显示），其余节点降到 5% 不透明度、边降到 8%，结构仍可见但不抢视线；点空白处 `onSelect(null)` 清空选中，全部恢复。规则放在 `20-layout.js` 的 `selectionNeighbors(edges, id)`（纯函数、有单测），视图只消费结果；路径高亮期间优先走路径置灰逻辑，不再叠加点选聚焦。
+- 点选聚焦：点中一个节点后，只有它和它的**一跳邻居**保持清晰（标签也只为这些节点显示），其余节点降到 12% 不透明度、边降到 8%，结构仍可见但不抢视线；度数 ≥8 的概念额外保留一条 26% 的淡标签，这样选中一篇论文时仍能读出周围萦绕着哪些概念；点空白处 `onSelect(null)` 清空选中，全部恢复。规则放在 `20-layout.js` 的 `selectionNeighbors(edges, id)`（纯函数、有单测），视图只消费结果；路径高亮期间优先走路径置灰逻辑，不再叠加点选聚焦。
+- 论文·概念边：`src/panel-data.js` 除引文边（`citation`）与概念边（`related|prerequisite|extends|contrasts`）外，还为每篇论文的每条 `conceptPapers` 记录输出一条 `type: 'conceptOf'` 的二部边（id 形如 `cp_<paperId>_<conceptId>`，带 `role`）。缺了这条边，论文与概念在图上是两个互不相连的连通块——选中论文时所有概念都成了「非邻居」，整片被 ghost，看起来就是「论文和概念割裂」。布局同步把论文的初始半径并入概念云（`20-layout.js` 的 `spread` 0.55 vs 概念 0.5），弹簧力沿二部边把论文拉向它实际使用的概念。边过滤里对应「论文·概念」一档，默认勾选。客户端 `40-panel.js` 的 `ensureConceptLinks` 对**缺这条边**的 payload 兜底：按 `details[paper].concepts` 就地合成，所以 0.3.0 之前的内置快照、从文件导入的旧图谱、以及 Host 进程尚未重载新代码时，都不会再显示成两张割裂的图。
 - 侧栏收起：左栏（搜索/筛选/列表）与右栏（详情/通路/设置）各有一个窄收起按钮；收起后画布占满宽度，画布左/右边缘各留一个 22×64 的悬浮把手用于恢复（`RailHandle`）。状态存 `localStorage['paper-graph:rails']`（`{ list, detail }`，缺省都展开），刷新后保持。标题栏「设置」、导入图谱、弹窗里的「打开设置」都会主动展开右栏，避免把用户正要看的设置藏起来。
 
 ### 语言与设置
@@ -106,7 +107,7 @@ packages/dsh-paper-graph/
 
 ### 导入图谱（只读查看）
 
-- 演示图谱：`scripts/build-demo.mjs [存储目录]` 从 DSD 存储目录逐表读 `<table>/<key>.json` 的 `{version, record}`，取 `.record` 拼成 snapshot，再走 `buildPanelPayload` 写成 `assets/demo-graph.json`（演示快照与真实面板走同一条数据管线，不会长偏差）。当前内置快照：论文 4 · 概念 108 · 引文边 4 · 概念边 99。
+- 演示图谱：`scripts/build-demo.mjs [存储目录]` 从 DSD 存储目录逐表读 `<table>/<key>.json` 的 `{version, record}`，取 `.record` 拼成 snapshot，再走 `buildPanelPayload` 写成 `assets/demo-graph.json`（演示快照与真实面板走同一条数据管线，不会长偏差）。当前内置快照：论文 4 · 概念 108 · 引文边 4 · 概念边 99 · 论文·概念边 111。
 - 路由：`GET /api/paper-graph/demo`——`?probe=1` 只回 `{available, stats, generatedAt, demo, bytes}`，否则回整份 payload；按 mtime 缓存，重建演示图不需要重启。文件缺失回 404 `{available:false, error}`。
 - 文件导入：面板直接 `JSON.parse` 用户选的文件，只校验 `Array.isArray(nodes) && Array.isArray(edges)`，形状不合法就显示 `import.invalid`，不把坏数据塞进渲染层。
 - 导入态与真实图互斥：`imported` 非空时头部出现只读横幅，`load()`（重新加载 / 返回本机图谱）会先清掉 `imported`。**导入不写存储**——存储始终是唯一事实源，避免「看着导入的图却在给本机图建索引」这类误导。

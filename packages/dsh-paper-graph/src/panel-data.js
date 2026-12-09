@@ -96,6 +96,23 @@ export function buildPanelPayload(snapshot, { maxNodes = 3000, focusConcept } = 
       evidence: edge.rationale ?? '',
     })
   }
+  // Papers and concepts are two projections of the same corpus, so the canvas
+  // needs the bipartite link too: without it the two halves of the graph never
+  // touch and a paper selection ghosts every concept into invisibility.
+  for (const paper of graph.papers.values()) {
+    if (!nodeIds.has(paper.id)) continue
+    for (const conceptId of graph.cpByPaper.get(paper.id) ?? []) {
+      if (!nodeIds.has(conceptId)) continue
+      const record = graph.cpIndex.get(`${conceptId}_${paper.id}`)
+      edges.push({
+        id: `cp_${paper.id}_${conceptId}`,
+        source: paper.id,
+        target: conceptId,
+        type: 'conceptOf',
+        role: record?.role ?? 'uses',
+      })
+    }
+  }
 
   const details = {}
   for (const node of nodes) {

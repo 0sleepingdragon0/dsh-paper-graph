@@ -26,8 +26,10 @@ function computeLayout(nodes, edges, options = {}) {
   for (let i = 0; i < count; i += 1) {
     const node = nodes[i]
     const angle = hashUnit(node.id) * Math.PI * 2
-    // Papers sit a little outside concepts, which keeps the silhouette readable.
-    const spread = node.kind === 'paper' ? 0.75 : 0.5
+    // Papers start mixed into the concept cloud: the concept-of links then pull
+    // each paper toward the concepts it uses, so the two halves interlock
+    // instead of sitting in two visibly separate rings.
+    const spread = node.kind === 'paper' ? 0.55 : 0.5
     const wobble = 0.55 + hashUnit(`${node.id}/r`) * 0.45
     xs[i] = Math.cos(angle) * radius * spread * wobble
     ys[i] = Math.sin(angle) * radius * spread * wobble
