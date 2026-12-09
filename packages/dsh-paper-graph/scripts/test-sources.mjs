@@ -15,7 +15,8 @@ import { mapPaper } from '../src/sources/semanticscholar.js'
 import { toResult, cleanText } from '../src/sources/pubscholar.js'
 import { makeSignature, makeNonce, findBrowserExecutable, pickPdfUrl } from '../src/browser.js'
 import { createSourceHub } from '../src/sources/index.js'
-import { SourceError, SOURCE_ERRORS } from '../src/sources/http.js'
+import { SourceError, SOURCE_ERRORS, normaliseQuery } from '../src/sources/http.js'
+import { mergeSourceResults, pageHasMore } from '../src/sources/merge.js'
 import { createSourceSettings } from '../src/source-settings.js'
 import { createImporter } from '../src/import.js'
 import { paperIdFor } from '../src/ids.js'
@@ -254,6 +255,87 @@ await awaitCheck('空搜索词被判为 BAD_QUERY', async () => {
     () => hub.search('arxiv', { text: '   ' }),
     (error) => error instanceof SourceError && error.code === SOURCE_ERRORS.BAD_QUERY,
   )
+})
+
+console.log('\n== 分页（加载更多）==')
+
+await awaitCheck('normaliseQuery 收敛 page：默认 1、0 变 1、超上限变 20', () => {
+  assert.equal(normaliseQuery('transformer').page, 1)
+  assert.equal(normaliseQuery('transformer', 10, { page: 0 }).page, 1)
+  assert.equal(normaliseQuery('transformer', 10, { page: -3 }).page, 1)
+  assert.equal(normaliseQuery('transformer', 10, { page: 2.9 }).page, 2)
+  assert.equal(normaliseQuery('transformer', 10, { page: 99 }).page, 20)
+})
+
+await awaitCheck('page 映射到各站参数：arXiv start / Crossref offset / S2 offset / OpenAlex page', async () => {
+  const urls = []
+  const fetchImpl = async (url) => {
+    urls.push(String(url))
+    if (String(url).includes('arxiv.org')) return new Response(ARXIV_FEED, { status: 200 })
+    if (String(url).includes('crossref.org')) return new Response(JSON.stringify({ message: { items: [] } }), { status: 200 })
+    if (String(url).includes('semanticscholar.org')) return new Response(JSON.stringify({ data: [] }), { status: 200 })
+    if (String(url).includes('openalex.org')) return new Response(JSON.stringify({ results: [] }), { status: 200 })
+    throw new Error(`unexpected ${url}`)
+  }
+  const hub = createSourceHub({
+    config: { sources: { enabled: ['arxiv', 'crossref', 'semanticscholar', 'openalex'], cacheTtlMs: 0 } },
+    readCredentials: async () => ({}),
+    fetchImpl,
+    sleep: async () => {},
+  })
+  await hub.search('arxiv', { text: 'transformer', limit: 2, page: 3 })
+  await hub.search('crossref', { text: 'transformer', limit: 2, page: 3 })
+  await hub.search('semanticscholar', { text: 'transformer', limit: 2, page: 3 })
+  await hub.search('openalex', { text: 'transformer', limit: 2, page: 3 })
+  const arxivUrl = urls.find((url) => url.includes('arxiv.org'))
+  const crossrefUrl = urls.find((url) => url.includes('crossref.org'))
+  const s2Url = urls.find((url) => url.includes('semanticscholar.org'))
+  const openalexUrl = urls.find((url) => url.includes('openalex.org'))
+  assert.ok(arxivUrl.includes('start=4'), `arXiv 第 3 页应为 start=4：${arxivUrl}`)
+  assert.ok(crossrefUrl.includes('offset=4'), `Crossref 第 3 页应为 offset=4：${crossrefUrl}`)
+  assert.ok(s2Url.includes('offset=4'), `S2 第 3 页应为 offset=4：${s2Url}`)
+  assert.ok(openalexUrl.includes('page=3'), `OpenAlex 第 3 页应为 page=3：${openalexUrl}`)
+})
+
+await awaitCheck('PubScholar 把 page 放进请求体', async () => {
+  let body = null
+  const browser = {
+    status: () => ({ running: true, ready: true }),
+    fingerprint: async () => 'FINGER123',
+    requestText: async (options) => {
+      body = options.body
+      return { status: 200, text: JSON.stringify({ content: [] }) }
+    },
+  }
+  const hub = createSourceHub({
+    config: { sources: { enabled: ['pubscholar'] } },
+    readCredentials: async () => ({}),
+    browser,
+    sleep: async () => {},
+  })
+  await hub.search('pubscholar', { text: '机器学习', limit: 5, page: 4 })
+  assert.equal(body?.page, 4)
+  assert.equal(body?.size, 5)
+  const clamped = await hub.search('pubscholar', { text: '机器学习', limit: 30, page: 1 })
+  assert.equal(clamped.query.limit, 20, '站点单页上限 20 应回写到 query.limit')
+  assert.equal(body?.size, 20)
+})
+
+await awaitCheck('追加分页会去重，满页才算还有下一页', () => {
+  const first = [
+    { sourceKey: 'a', title: 'A' },
+    { sourceKey: 'b', title: 'B' },
+  ]
+  const second = [
+    { sourceKey: 'b', title: 'B again' },
+    { sourceKey: 'c', title: 'C' },
+  ]
+  const merged = mergeSourceResults(first, second)
+  assert.deepEqual(merged.map((item) => item.sourceKey), ['a', 'b', 'c'])
+  assert.equal(merged.find((item) => item.sourceKey === 'b').title, 'B')
+  assert.equal(pageHasMore(new Array(5).fill({ sourceKey: 'x' }), 5), true)
+  assert.equal(pageHasMore([{ sourceKey: 'a' }], 5), false)
+  assert.equal(pageHasMore([], 5), false)
 })
 
 console.log('\n== 站点设置 ==')

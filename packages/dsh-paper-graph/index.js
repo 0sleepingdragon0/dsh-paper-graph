@@ -566,7 +566,9 @@ function registerSourceRoutes(ctx, sourceSettings, hub, importer) {
           const text = url.searchParams.get('q') ?? ''
           const rawLimit = Number(url.searchParams.get('limit') ?? '')
           const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : undefined
-          const found = await hub.search(sourceId, { text, limit })
+          const rawPage = Number(url.searchParams.get('page') ?? '')
+          const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1
+          const found = await hub.search(sourceId, { text, limit, page })
           return Response.json(
             { ...found, quota: importer.quotaState() },
             { headers: { 'cache-control': 'no-store' } },

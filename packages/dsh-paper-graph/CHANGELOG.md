@@ -8,6 +8,20 @@
 
 每次发版都要：改 `package.json` 的 `version` → 在本文件顶部加一节 → 打 `vX.Y.Z` tag 并推 Release。面板里的「关于与更新」读的就是这里的 `version` 与 GitHub Release / npm 的最新版。
 
+## [0.5.0] - 2026-12-09
+
+「检索站点」不再只给第一页：结果列表末尾多了「加载更多」，五个站点都能往后翻，最多 5 页 / 50 条。
+
+### Added
+
+- **分页（加载更多）**：`/api/paper-graph/search` 接受 `page`（默认 1，上限 20），`hub.search()` 与 `normaliseQuery()` 把页码一路带到适配器——arXiv 用 `start`、OpenAlex 用 `page`、Crossref 用 `offset`、Semantic Scholar 用 `offset`、PubScholar 写进请求体 `page`。适配器缓冲 key 带上页码，翻页不会串缓存。
+- 面板结果列表末尾加全宽按钮「加载更多（第 N/5 页）」：追加下一页并按 `sourceKey` 去重（`src/sources/merge.js` 的 `mergeSourceResults` / `pageHasMore`，面板与测试共用同一份实现），已勾选项保留；到第 5 页或某页不足一页时按钮变成「已到最后一页」。
+- 测试：新增 4 项分页检查（页码收敛、四站参数映射、PubScholar 请求体、追加去重与满页判断），`scripts/test-sources-live.mjs` 改为每站实测第 1/2 页并报告跨页重复。
+
+### Changed
+
+- 结果列表下方的提示补一句「每次加载一页（当前 N 条），最多 5 页 / 50 条」，中英文案同步。
+
 ## [0.4.0] - 2026-12-09
 
 「检索站点」多了第五家：中科院 PubScholar——中文期刊论文，很多不用登录就能直接下全文。

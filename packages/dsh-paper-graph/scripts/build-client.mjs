@@ -15,6 +15,10 @@ const packageJson = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'
 
 const files = (await readdir(sourceDir)).filter((name) => name.endsWith('.js')).sort()
 const parts = []
+// Shared pure helpers (also imported by the tests) are inlined first, with
+// their `export` keywords stripped: same source, one behaviour.
+const shared = await readFile(join(root, 'src/sources/merge.js'), 'utf8')
+parts.push(`/* ---- src/sources/merge.js (inlined) ---- */\n${shared.replace(/^export /gm, '').trim()}\n`)
 for (const name of files) {
   const text = await readFile(join(sourceDir, name), 'utf8')
   parts.push(`/* ---- ${name} ---- */\n${text.trim()}\n`)

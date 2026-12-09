@@ -90,17 +90,18 @@ export const arxiv = {
 
   /** arXiv accepts `id_list` for a bare identifier and `search_query` otherwise. */
   async search(query, io) {
-    const { text, limit } = normaliseQuery(query.text, query.limit)
+    const { text, limit, page } = normaliseQuery(query.text, query.limit, { page: query.page })
     const direct = normalizeArxiv(text)
+    const start = (page - 1) * limit
     const url = direct
       ? `${API}?id_list=${encodeURIComponent(direct)}&max_results=${limit}`
-      : `${API}?search_query=${encodeURIComponent(`all:"${text}"`)}&start=0&max_results=${limit}&sortBy=relevance`
+      : `${API}?search_query=${encodeURIComponent(`all:"${text}"`)}&start=${start}&max_results=${limit}&sortBy=relevance`
     const xml = await io.http.fetchText({
       sourceId: 'arxiv',
       url,
       minIntervalMs: io.limits.minIntervalMs,
       timeoutMs: io.limits.timeoutMs,
-      cacheKey: `arxiv:${text}:${limit}`,
+      cacheKey: `arxiv:${text}:${limit}:${page}`,
       cacheTtlMs: io.cacheTtlMs,
       signal: io.signal,
     })

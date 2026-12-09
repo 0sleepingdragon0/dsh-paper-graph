@@ -107,7 +107,14 @@ export function createSourceHub({
     const normalised = normaliseQuery(query?.text, query?.limit, {
       maxLimit: Number.isFinite(sources.searchLimitMax) ? sources.searchLimitMax : 50,
       defaultLimit: defaultLimit(),
+      page: query?.page,
     })
+    // A site may cap one page below the user's setting (PubScholar: 20); clamp
+    // here so `query.limit` — which the panel uses as the page size and the
+    // adapters use as the offset stride — always matches what a page returns.
+    if (Number.isFinite(adapter.maxPageSize) && adapter.maxPageSize > 0) {
+      normalised.limit = Math.min(normalised.limit, adapter.maxPageSize)
+    }
     const credentials = await credentialPayload()
     const results = await adapter.search(normalised, {
       http,

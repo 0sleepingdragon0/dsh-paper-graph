@@ -56,16 +56,17 @@ export const semanticscholar = {
   ],
 
   async search(query, io) {
-    const { text, limit } = normaliseQuery(query.text, query.limit)
+    const { text, limit, page } = normaliseQuery(query.text, query.limit, { page: query.page })
     const key = String(io.credentials?.apiKey ?? '').trim()
-    const params = new URLSearchParams({ query: text, limit: String(limit), fields: FIELDS })
+    const offset = (page - 1) * limit
+    const params = new URLSearchParams({ query: text, limit: String(limit), offset: String(offset), fields: FIELDS })
     const json = await io.http.fetchJson({
       sourceId: 'semanticscholar',
       url: `${API}?${params.toString()}`,
       headers: key ? { 'x-api-key': key } : {},
       minIntervalMs: key ? io.limits.minIntervalMs : Math.max(io.limits.minIntervalMs, 4000),
       timeoutMs: io.limits.timeoutMs,
-      cacheKey: `semanticscholar:${text}:${limit}`,
+      cacheKey: `semanticscholar:${text}:${limit}:${offset}`,
       cacheTtlMs: io.cacheTtlMs,
       signal: io.signal,
     })

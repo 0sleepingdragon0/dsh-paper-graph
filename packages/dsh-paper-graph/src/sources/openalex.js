@@ -107,8 +107,8 @@ export const openalex = {
   ],
 
   async search(query, io) {
-    const { text, limit } = normaliseQuery(query.text, query.limit)
-    const params = new URLSearchParams({ search: text, 'per-page': String(limit) })
+    const { text, limit, page } = normaliseQuery(query.text, query.limit, { page: query.page })
+    const params = new URLSearchParams({ search: text, 'per-page': String(limit), page: String(page) })
     const mailto = String(io.credentials?.mailto ?? '').trim()
     if (mailto) params.set('mailto', mailto)
     const json = await io.http.fetchJson({
@@ -116,7 +116,7 @@ export const openalex = {
       url: `${API}?${params.toString()}`,
       minIntervalMs: io.limits.minIntervalMs,
       timeoutMs: io.limits.timeoutMs,
-      cacheKey: `openalex:${text}:${limit}:${mailto}`,
+      cacheKey: `openalex:${text}:${limit}:${page}:${mailto}`,
       cacheTtlMs: io.cacheTtlMs,
       signal: io.signal,
     })

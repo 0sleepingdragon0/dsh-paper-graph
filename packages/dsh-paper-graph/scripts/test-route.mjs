@@ -420,8 +420,8 @@ check('registers the search route', Boolean(searchRoute), searchRoute?.path)
 check('registers the import route', Boolean(importRoute), importRoute?.path)
 
 const sitesPayload = await (await sourcesRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/sources'))).json()
-check('sites list four adapters', sitesPayload.sites?.length === 4, sitesPayload.sites?.map((site) => site.id).join(','))
-check('three sites are on by default', sitesPayload.enabled?.join(',') === 'arxiv,openalex,crossref', sitesPayload.enabled?.join(','))
+check('sites list five adapters', sitesPayload.sites?.length === 5, sitesPayload.sites?.map((site) => site.id).join(','))
+check('four sites are on by default', sitesPayload.enabled?.join(',') === 'arxiv,openalex,crossref,pubscholar', sitesPayload.enabled?.join(','))
 check('semanticscholar stays off', sitesPayload.sites?.find((site) => site.id === 'semanticscholar')?.enabled === false)
 
 const sitesSaved = await (await sourcesRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/sources', {

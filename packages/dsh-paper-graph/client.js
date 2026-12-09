@@ -11,6 +11,34 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
 
+/* ---- src/sources/merge.js (inlined) ---- */
+/**
+ * Pagination helpers shared by the panel and the tests.
+ *
+ * "Load more" appends a new page to the list already on screen, and sites
+ * sometimes repeat an entry across pages (arXiv order shifts, Crossref offsets
+ * use updated dates). The key the panel already checks selections with is
+ * `sourceKey` (falling back to the title), so dedupe on exactly that.
+ */
+function mergeSourceResults(current, incoming) {
+  const seen = new Set(current.map((item) => item.sourceKey ?? item.title))
+  const merged = current.slice()
+  for (const item of incoming) {
+    const key = item?.sourceKey ?? item?.title
+    if (seen.has(key)) continue
+    seen.add(key)
+    merged.push(item)
+  }
+  return merged
+}
+
+/** True when the page came back full, i.e. there may be another page. */
+function pageHasMore(incoming, size) {
+  const pageSize = Number(size)
+  if (!Number.isFinite(pageSize) || pageSize <= 0) return false
+  return Array.isArray(incoming) && incoming.length > 0 && incoming.length >= pageSize
+}
+
 /* ---- 10-locale.js ---- */
 /**
  * Locale dictionaries for the paper-graph panel. The Client locale service owns
@@ -300,6 +328,10 @@ const DICT = {
     'source.search': '检索',
     'source.searching': '检索中…',
     'source.empty': '还没有结果。换个说法再试，或换一个站点。',
+    'source.loadMore': '加载更多（第 {page}/{max} 页）',
+    'source.loadingMore': '加载中…',
+    'source.lastPage': '已到最后一页',
+    'source.loadMoreHint': '每次加载一页（当前 {size} 条），最多 5 页 / 50 条',
     'source.hasPdf': '有全文',
     'source.noPdf': '无全文',
     'source.dir': '导入到：{dir}',
@@ -532,6 +564,10 @@ const DICT = {
     'source.search': 'Search',
     'source.searching': 'Searching…',
     'source.empty': 'No results yet — try different words or another site.',
+    'source.loadMore': 'Load more (page {page}/{max})',
+    'source.loadingMore': 'Loading…',
+    'source.lastPage': 'No more results',
+    'source.loadMoreHint': 'One page per click ({size} at a time), up to 5 pages / 50 results',
     'source.hasPdf': 'full text',
     'source.noPdf': 'no full text',
     'source.dir': 'Import into: {dir}',
@@ -1294,6 +1330,9 @@ const sourceInputStyle = {
 
 const sourceMutedStyle = { fontSize: 11, color: 'var(--dsw-alias-label-caption)', lineHeight: 1.6 }
 
+/** Hard stop for "load more": five pages of the configured page size (50 by default). */
+const MAX_PAGE = 5
+
 function SiteBadge({ children, tone }) {
   const color =
     tone === 'ok'
@@ -1592,7 +1631,11 @@ function SourceSearchDialog({ t, onClose, onImported, onOpenSettings }) {
   const [dir, setDir] = React.useState('')
   const [text, setText] = React.useState('')
   const [searching, setSearching] = React.useState(false)
+  const [loadingMore, setLoadingMore] = React.useState(false)
   const [results, setResults] = React.useState([])
+  const [page, setPage] = React.useState(1)
+  const [pageSize, setPageSize] = React.useState(0)
+  const [hasMore, setHasMore] = React.useState(false)
   const [picked, setPicked] = React.useState({})
   const [error, setError] = React.useState(null)
   const [importing, setImporting] = React.useState(false)
@@ -1663,23 +1706,56 @@ function SourceSearchDialog({ t, onClose, onImported, onOpenSettings }) {
     }
   }, [jobs, onImported])
 
+  /** Appends one page without losing selections; dedupes by sourceKey. */
+  const appendResults = (incoming, size) => {
+    setResults((current) => mergeSourceResults(current, incoming))
+    setPageSize(size)
+    setHasMore(pageHasMore(incoming, size))
+  }
+
   const search = async () => {
     if (text.trim() === '' || siteId === '') return
     setSearching(true)
     setError(null)
     setReport(null)
     setPicked({})
+    setPage(1)
+    setHasMore(false)
     try {
-      const url = `/api/paper-graph/search?source=${encodeURIComponent(siteId)}&q=${encodeURIComponent(text.trim())}`
+      const url = `/api/paper-graph/search?source=${encodeURIComponent(siteId)}&q=${encodeURIComponent(text.trim())}&page=1`
       const response = await fetch(url, { headers: { accept: 'application/json' } })
       const payload = await response.json().catch(() => ({}))
       if (!response.ok || payload?.error) throw new Error(payload?.error ?? `HTTP ${response.status}`)
-      setResults(Array.isArray(payload.results) ? payload.results : [])
+      const list = Array.isArray(payload.results) ? payload.results : []
+      const size = Number(payload.query?.limit) || list.length || 10
+      setResults(list)
+      setPageSize(size)
+      setHasMore(pageHasMore(list, size))
     } catch (cause) {
       setResults([])
       setError(t('source.error', { message: cause?.message ?? String(cause) }))
     } finally {
       setSearching(false)
+    }
+  }
+
+  const loadMore = async () => {
+    if (loadingMore || searching || !hasMore || siteId === '') return
+    const nextPage = Math.min(MAX_PAGE, page + 1)
+    setLoadingMore(true)
+    setError(null)
+    try {
+      const url = `/api/paper-graph/search?source=${encodeURIComponent(siteId)}&q=${encodeURIComponent(text.trim())}&page=${nextPage}&limit=${pageSize}`
+      const response = await fetch(url, { headers: { accept: 'application/json' } })
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok || payload?.error) throw new Error(payload?.error ?? `HTTP ${response.status}`)
+      const list = Array.isArray(payload.results) ? payload.results : []
+      setPage(nextPage)
+      appendResults(list, pageSize)
+    } catch (cause) {
+      setError(t('source.error', { message: cause?.message ?? String(cause) }))
+    } finally {
+      setLoadingMore(false)
     }
   }
 
@@ -1739,6 +1815,8 @@ function SourceSearchDialog({ t, onClose, onImported, onOpenSettings }) {
                 setSiteId(site.id)
                 setResults([])
                 setPicked({})
+                setPage(1)
+                setHasMore(false)
               },
             },
             site.name?.zh ?? site.id,
@@ -1813,6 +1891,36 @@ function SourceSearchDialog({ t, onClose, onImported, onOpenSettings }) {
                 ),
               )
             }),
+        results.length > 0 && (hasMore || page > 1)
+          ? h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 2 } },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  disabled: loadingMore || !hasMore || page >= MAX_PAGE,
+                  onClick: () => void loadMore(),
+                  style: {
+                    padding: '6px 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--dsw-alias-border-l2)',
+                    background: 'var(--dsw-alias-bg-base)',
+                    color: 'var(--dsw-alias-label-primary)',
+                    fontSize: 12,
+                    cursor: loadingMore || !hasMore || page >= MAX_PAGE ? 'not-allowed' : 'pointer',
+                    opacity: loadingMore || !hasMore || page >= MAX_PAGE ? 0.55 : 1,
+                  },
+                },
+                loadingMore
+                  ? t('source.loadingMore')
+                  : hasMore && page < MAX_PAGE
+                    ? t('source.loadMore', { page: page + 1, max: MAX_PAGE })
+                    : t('source.lastPage'),
+              ),
+              h('div', { style: sourceMutedStyle }, t('source.loadMoreHint', { size: pageSize || '—' })),
+            )
+          : null,
       ),
       report ? h(ImportReport, { t, report, jobs }) : null,
       h(

@@ -139,6 +139,8 @@ export const pubscholar = {
   providesPdf: true,
   /** Search runs through a local headless browser tab (anti-bot gate). */
   requiresBrowser: true,
+  /** The site's own search endpoint caps one page at 20 records. */
+  maxPageSize: 20,
   limits: { minIntervalMs: 5000, timeoutMs: 60000 },
   credentialFields: [],
 
@@ -150,6 +152,7 @@ export const pubscholar = {
       })
     }
     const limit = Math.min(20, Math.max(1, Number(query?.limit) || 10))
+    const page = Math.min(20, Math.max(1, Math.trunc(Number(query?.page) || 1)))
     const text = String(query?.text ?? '').trim()
     const strategy = buildStrategy(text)
     if (strategy === '') {
@@ -157,7 +160,7 @@ export const pubscholar = {
     }
     const finger = typeof browser.fingerprint === 'function' ? await browser.fingerprint() : ''
     const body = {
-      page: 1,
+      page,
       size: limit,
       order_field: 'default',
       order_direction: 'desc',

@@ -62,8 +62,9 @@ export const crossref = {
   ],
 
   async search(query, io) {
-    const { text, limit } = normaliseQuery(query.text, query.limit)
-    const params = new URLSearchParams({ 'query.bibliographic': text, rows: String(limit) })
+    const { text, limit, page } = normaliseQuery(query.text, query.limit, { page: query.page })
+    const offset = (page - 1) * limit
+    const params = new URLSearchParams({ 'query.bibliographic': text, rows: String(limit), offset: String(offset) })
     const mailto = String(io.credentials?.mailto ?? '').trim()
     if (mailto) params.set('mailto', mailto)
     const json = await io.http.fetchJson({
@@ -71,7 +72,7 @@ export const crossref = {
       url: `${API}?${params.toString()}`,
       minIntervalMs: io.limits.minIntervalMs,
       timeoutMs: io.limits.timeoutMs,
-      cacheKey: `crossref:${text}:${limit}:${mailto}`,
+      cacheKey: `crossref:${text}:${limit}:${offset}:${mailto}`,
       cacheTtlMs: io.cacheTtlMs,
       signal: io.signal,
     })

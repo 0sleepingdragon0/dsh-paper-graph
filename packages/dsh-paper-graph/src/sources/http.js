@@ -233,7 +233,7 @@ export function createHttp({
 }
 
 /** Normalises a raw query string: trims, rejects empties and absurd lengths. */
-export function normaliseQuery(text, limit, { maxLimit = 50, defaultLimit = 20 } = {}) {
+export function normaliseQuery(text, limit, { maxLimit = 50, defaultLimit = 20, page = 1, maxPage = 20 } = {}) {
   const value = String(text ?? '').trim()
   if (value === '') {
     throw new SourceError(SOURCE_ERRORS.BAD_QUERY, '请先输入要搜索的关键词、DOI 或 arXiv ID')
@@ -243,5 +243,7 @@ export function normaliseQuery(text, limit, { maxLimit = 50, defaultLimit = 20 }
   }
   const requested = Number(limit)
   const size = Number.isFinite(requested) && requested > 0 ? Math.min(maxLimit, Math.trunc(requested)) : defaultLimit
-  return { text: value, limit: size }
+  const requestedPage = Number(page)
+  const index = Number.isFinite(requestedPage) && requestedPage > 0 ? Math.min(maxPage, Math.trunc(requestedPage)) : 1
+  return { text: value, limit: size, page: index }
 }
