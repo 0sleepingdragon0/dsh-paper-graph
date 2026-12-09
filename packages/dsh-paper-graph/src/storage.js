@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { citationEdgeKey, conceptEdgeKey, conceptPaperKey } from './ids.js'
@@ -11,6 +11,15 @@ const TABLES = {
   conceptPapers: 'concept_papers',
   conceptEdges: 'concept_edges',
   meta: 'meta',
+}
+
+/** Domain table name → key of the in-memory graph document (camelCase). */
+const STATE_KEY = {
+  [TABLES.papers]: 'papers',
+  [TABLES.concepts]: 'concepts',
+  [TABLES.citationEdges]: 'citationEdges',
+  [TABLES.conceptPapers]: 'conceptPapers',
+  [TABLES.conceptEdges]: 'conceptEdges',
 }
 
 const PAPER_STATUS = new Set(['pending', 'parsed', 'extracted', 'indexed', 'failed', 'no-text-layer', 'metadata-only'])
@@ -198,13 +207,56 @@ export const DOMAIN_SPEC = {
     [TABLES.meta]: { valueSchema: metaSchema },
   },
 }
-
 function dshHome() {
   return process.env.DSH_HOME || join(homedir(), '.dsh')
 }
 
+/**
+ * Graph library layout, shared by both backends:
+ *   storages/paper_graph/graphs.json           registry: active id + [{id,name,createdAt,updatedAt}]
+ *   storages/paper_graph/graphs/<id>.json      file backend: one document per graph
+ *   storages/paper_graph/graph.json            legacy single graph, migrated to graphs/default.json
+ * The DSD backend keeps every record inside the one domain and namespaces each key with its
+ * graph id; records written before this library existed carry no prefix and belong to
+ * `default`, so an upgrade shows the old graph without a data move.
+ */
+const GRAPH_REGISTRY_VERSION = 1
+const DEFAULT_GRAPH_ID = 'default'
+const DEFAULT_GRAPH_NAME = '默认图谱'
+const KEY_SEP = '\u0001'
+const NO_GRAPH_MESSAGE = '还没有图谱：请先在面板「图谱库」里新建一张图谱'
+
+const libraryDir = () => join(dshHome(), 'storages', DOMAIN_NAME)
+const legacyGraphPath = () => join(libraryDir(), 'graph.json')
+const registryPath = () => join(libraryDir(), 'graphs.json')
+const graphPath = (id) => join(libraryDir(), 'graphs', `${id}.json`)
+
+const isLegacyKey = (key) => !String(key).includes(KEY_SEP)
+const ownKey = (graphId, key) => `${graphId}${KEY_SEP}${key}`
+
+/** Which graph a table key belongs to; unprefixed (pre-library) keys belong to `default`. */
+function keyGraphId(key) {
+  const text = String(key)
+  const at = text.indexOf(KEY_SEP)
+  return at < 0 ? DEFAULT_GRAPH_ID : text.slice(0, at)
+}
+
 function emptyGraph() {
   return { papers: [], concepts: [], citationEdges: [], conceptPapers: [], conceptEdges: [], meta: null }
+}
+
+/** Parse a stored document; a missing or foreign shape degrades to an empty graph. */
+function hydrateGraph(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {}
+  const parseList = (list, schema) => (Array.isArray(list) ? list.map((item) => schema.parse(item)) : [])
+  return {
+    papers: parseList(source.papers, paperSchema),
+    concepts: parseList(source.concepts, conceptSchema),
+    citationEdges: parseList(source.citationEdges, citationEdgeSchema),
+    conceptPapers: parseList(source.conceptPapers, conceptPaperSchema),
+    conceptEdges: parseList(source.conceptEdges, conceptEdgeSchema),
+    meta: source.meta ? metaSchema.parse(source.meta) : null,
+  }
 }
 
 /** Serialise store mutations so concurrent tool calls cannot interleave writes. */
@@ -217,124 +269,106 @@ function serialise() {
   }
 }
 
-async function openDsdStore(ctx, logger) {
-  const service = ctx.get('storageDomain')
-  if (!service) throw new Error('storageDomain service is unavailable in this profile')
-  const domain = await service.open(DOMAIN_SPEC)
-  const table = (name) => domain.table(name)
-  const queue = serialise()
+async function writeJsonAtomic(path, value) {
+  await mkdir(dirname(path), { recursive: true })
+  const tmp = `${path}.${process.pid}.tmp`
+  await writeFile(tmp, JSON.stringify(value), 'utf8')
+  await rename(tmp, path)
+}
 
+function cleanGraphName(value, fallback) {
+  const text = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
+  return text.slice(0, 80) || fallback
+}
+
+function normaliseGraph(value) {
+  if (!value || typeof value !== 'object' || typeof value.id !== 'string' || !value.id) return null
   return {
-    backend: 'dsd',
-    async snapshot() {
-      const graph = emptyGraph()
-      for (const value of table(TABLES.papers).entries()) graph.papers.push(value[1])
-      for (const value of table(TABLES.concepts).entries()) graph.concepts.push(value[1])
-      for (const value of table(TABLES.citationEdges).entries()) graph.citationEdges.push(value[1])
-      for (const value of table(TABLES.conceptPapers).entries()) graph.conceptPapers.push(value[1])
-      for (const value of table(TABLES.conceptEdges).entries()) graph.conceptEdges.push(value[1])
-      for (const value of table(TABLES.meta).entries()) graph.meta = value[1]
-      return graph
-    },
-    putPaper(value) {
-      const record = paperSchema.parse(value)
-      return queue(async () => {
-        await table(TABLES.papers).put(record.id, record)
-        return record
-      })
-    },
-    putConcept(value) {
-      const record = conceptSchema.parse(value)
-      return queue(async () => {
-        await table(TABLES.concepts).put(record.id, record)
-        return record
-      })
-    },
-    putCitationEdge(value) {
-      const record = citationEdgeSchema.parse(value)
-      return queue(async () => {
-        await table(TABLES.citationEdges).put(citationEdgeKey(record.from, record.to), record)
-        return record
-      })
-    },
-    putConceptPaper(value) {
-      const record = conceptPaperSchema.parse(value)
-      return queue(async () => {
-        await table(TABLES.conceptPapers).put(conceptPaperKey(record.conceptId, record.paperId), record)
-        return record
-      })
-    },
-    putConceptEdge(value) {
-      const record = conceptEdgeSchema.parse(value)
-      return queue(async () => {
-        await table(TABLES.conceptEdges).put(conceptEdgeKey(record.a, record.b, record.type), record)
-        return record
-      })
-    },
-    putMeta(value) {
-      const record = metaSchema.parse(value)
-      return queue(async () => {
-        await table(TABLES.meta).put('schema', record)
-        return record
-      })
-    },
-    deletePaper(id) {
-      return queue(() => table(TABLES.papers).delete(id))
-    },
-    deleteCitationEdge(from, to) {
-      return queue(() => table(TABLES.citationEdges).delete(citationEdgeKey(from, to)))
-    },
-    async reset() {
-      await queue(async () => {
-        for (const name of Object.values(TABLES)) {
-          const kv = table(name)
-          const keys = [...kv.keys()]
-          if (keys.length > 0) await kv.deleteMany(keys)
-        }
-      })
-      logger?.info?.('paper-graph: storage cleared')
-    },
-    async close() {
-      await queue(async () => {})
-      await domain.close()
-    },
+    id: value.id,
+    name: cleanGraphName(value.name, DEFAULT_GRAPH_NAME),
+    createdAt: typeof value.createdAt === 'string' ? value.createdAt : null,
+    updatedAt: typeof value.updatedAt === 'string' ? value.updatedAt : null,
   }
 }
 
-async function openFileStore(ctx, logger) {
-  const path = join(dshHome(), 'storages', DOMAIN_NAME, 'graph.json')
-  const queue = serialise()
-  let state = emptyGraph()
+async function readRegistry(logger) {
   try {
-    const raw = JSON.parse(await readFile(path, 'utf8'))
-    state = {
-      papers: (raw.papers ?? []).map((item) => paperSchema.parse(item)),
-      concepts: (raw.concepts ?? []).map((item) => conceptSchema.parse(item)),
-      citationEdges: (raw.citationEdges ?? []).map((item) => citationEdgeSchema.parse(item)),
-      conceptPapers: (raw.conceptPapers ?? []).map((item) => conceptPaperSchema.parse(item)),
-      conceptEdges: (raw.conceptEdges ?? []).map((item) => conceptEdgeSchema.parse(item)),
-      meta: raw.meta ? metaSchema.parse(raw.meta) : null,
-    }
+    const raw = JSON.parse(await readFile(registryPath(), 'utf8'))
+    const graphs = Array.isArray(raw?.graphs) ? raw.graphs.map(normaliseGraph).filter(Boolean) : []
+    const known = graphs.some((graph) => graph.id === raw?.activeId)
+    return { activeId: known ? raw.activeId : (graphs[0]?.id ?? null), graphs }
   } catch (error) {
-    if (error?.code !== 'ENOENT') logger?.warn?.(`paper-graph: could not read ${path}: ${String(error?.message ?? error)}`)
+    if (error?.code !== 'ENOENT') logger?.warn?.(`paper-graph: 图谱库注册表读不出来（${String(error?.message ?? error)}）`)
+    return null
   }
+}
 
-  const flush = async () => {
-    await mkdir(dirname(path), { recursive: true })
-    const tmp = `${path}.${process.pid}.tmp`
-    await writeFile(tmp, JSON.stringify(state), 'utf8')
-    await rename(tmp, path)
-  }
-  const upsert = (list, key, record) => {
-    const index = list.findIndex((item) => key(item) === key(record))
-    if (index >= 0) list[index] = record
-    else list.push(record)
-  }
+const writeRegistry = (registry) =>
+  writeJsonAtomic(registryPath(), {
+    version: GRAPH_REGISTRY_VERSION,
+    activeId: registry.activeId ?? null,
+    graphs: registry.graphs,
+  })
 
+function newGraphId() {
+  return `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+}
+
+/** File backend: one JSON document per graph, cached for the active graph only. */
+function createFileAdapter(logger) {
+  let cache = { id: null, state: null }
+  const flatKey = {
+    [TABLES.papers]: (item) => item.id,
+    [TABLES.concepts]: (item) => item.id,
+    [TABLES.citationEdges]: (item) => `${item.from}_${item.to}`,
+    [TABLES.conceptPapers]: (item) => `${item.conceptId}_${item.paperId}`,
+    [TABLES.conceptEdges]: (item) => conceptEdgeKey(item.a, item.b, item.type),
+  }
+  const stateOf = async (id) => {
+    if (cache.id === id) return cache.state
+    let state = emptyGraph()
+    const path = graphPath(id)
+    try {
+      state = hydrateGraph(JSON.parse(await readFile(path, 'utf8')))
+    } catch (error) {
+      if (error?.code !== 'ENOENT') logger?.warn?.(`paper-graph: 读不出 ${path}（${String(error?.message ?? error)}）`)
+    }
+    cache = { id, state }
+    return state
+  }
+  const flush = async (id) => {
+    if (cache.id !== id) return
+    await writeJsonAtomic(graphPath(id), cache.state)
+  }
   return {
     backend: 'file',
-    path,
-    async snapshot() {
+    path: () => (cache.id ? graphPath(cache.id) : null),
+    async hasLegacy() {
+      try {
+        await access(legacyGraphPath())
+        return true
+      } catch {
+        return false
+      }
+    },
+    async migrateLegacy(id) {
+      const legacy = legacyGraphPath()
+      let state = emptyGraph()
+      try {
+        state = hydrateGraph(JSON.parse(await readFile(legacy, 'utf8')))
+      } catch (error) {
+        logger?.warn?.(`paper-graph: 迁移旧图谱失败（${String(error?.message ?? error)}），以空图继续`)
+      }
+      await writeJsonAtomic(graphPath(id), state)
+      try {
+        await rename(legacy, `${legacy}.migrated`)
+      } catch {
+        // keeping the original is harmless: the file backend never reads it again
+      }
+      cache = { id, state }
+    },
+    async snapshot(id) {
+      const state = await stateOf(id)
       return {
         papers: [...state.papers],
         concepts: [...state.concepts],
@@ -344,96 +378,286 @@ async function openFileStore(ctx, logger) {
         meta: state.meta,
       }
     },
+    async putRecord(id, table, record) {
+      const state = await stateOf(id)
+      const list = state[STATE_KEY[table] ?? table]
+      const key = flatKey[table](record)
+      const index = list.findIndex((item) => flatKey[table](item) === key)
+      if (index >= 0) list[index] = record
+      else list.push(record)
+      await flush(id)
+    },
+    async putMeta(id, record) {
+      const state = await stateOf(id)
+      state.meta = record
+      await flush(id)
+    },
+    async deleteRecord(id, table, key) {
+      const state = await stateOf(id)
+      const listKey = STATE_KEY[table] ?? table
+      const list = state[listKey]
+      const next = list.filter((item) => flatKey[table](item) !== key)
+      state[listKey] = next
+      await flush(id)
+      return next.length !== list.length
+    },
+    async clearGraph(id) {
+      cache = { id, state: emptyGraph() }
+      await flush(id)
+    },
+    async dropGraph(id) {
+      if (cache.id === id) cache = { id: null, state: null }
+      try {
+        await unlink(graphPath(id))
+      } catch {
+        // already gone
+      }
+    },
+    async countPapers(id) {
+      return (await stateOf(id)).papers.length
+    },
+    async close() {},
+  }
+}
+
+/** DSD backend: one domain, every key namespaced by graph id. */
+function createDsdAdapter(domain, logger) {
+  const table = (name) => domain.table(name)
+  const keysOf = (name) => [...table(name).keys()]
+  const recordKey = (name, record) => {
+    if (name === TABLES.papers || name === TABLES.concepts) return record.id
+    if (name === TABLES.citationEdges) return citationEdgeKey(record.from, record.to)
+    if (name === TABLES.conceptPapers) return conceptPaperKey(record.conceptId, record.paperId)
+    return conceptEdgeKey(record.a, record.b, record.type)
+  }
+  const clearGraph = async (id) => {
+    for (const name of Object.values(TABLES)) {
+      const kv = table(name)
+      const targets = [...kv.keys()].filter((key) => keyGraphId(key) === id)
+      if (targets.length > 0) await kv.deleteMany(targets)
+    }
+    logger?.info?.(`paper-graph: storage cleared for graph ${id}`)
+  }
+  return {
+    backend: 'dsd',
+    async hasLegacy() {
+      for (const name of Object.values(TABLES)) {
+        if (keysOf(name).some(isLegacyKey)) return true
+      }
+      return false
+    },
+    async migrateLegacy() {
+      // Legacy records are read as `default` through keyGraphId(); nothing to move.
+    },
+    async snapshot(id) {
+      const graph = emptyGraph()
+      for (const [key, value] of table(TABLES.papers).entries()) if (keyGraphId(key) === id) graph.papers.push(value)
+      for (const [key, value] of table(TABLES.concepts).entries()) if (keyGraphId(key) === id) graph.concepts.push(value)
+      for (const [key, value] of table(TABLES.citationEdges).entries()) if (keyGraphId(key) === id) graph.citationEdges.push(value)
+      for (const [key, value] of table(TABLES.conceptPapers).entries()) if (keyGraphId(key) === id) graph.conceptPapers.push(value)
+      for (const [key, value] of table(TABLES.conceptEdges).entries()) if (keyGraphId(key) === id) graph.conceptEdges.push(value)
+      for (const [key, value] of table(TABLES.meta).entries()) if (keyGraphId(key) === id) graph.meta = value
+      return graph
+    },
+    async putRecord(id, name, record) {
+      await table(name).put(ownKey(id, recordKey(name, record)), record)
+    },
+    async putMeta(id, record) {
+      await table(TABLES.meta).put(ownKey(id, 'schema'), record)
+    },
+    async deleteRecord(id, name, key) {
+      const kv = table(name)
+      const existing = new Set([...kv.keys()])
+      const targets = [ownKey(id, key)]
+      if (id === DEFAULT_GRAPH_ID && existing.has(key)) targets.push(key)
+      const hits = targets.filter((target) => existing.has(target))
+      if (hits.length > 0) await kv.deleteMany(hits)
+      return hits.length > 0
+    },
+    clearGraph,
+    async dropGraph(id) {
+      await clearGraph(id)
+    },
+    async countPapers(id) {
+      return keysOf(TABLES.papers).filter((key) => keyGraphId(key) === id).length
+    },
+    async close() {
+      await domain.close()
+    },
+  }
+}
+
+/** Wrap a backend in the graph library: registry, active graph, and the unchanged store API. */
+async function openLibrary(adapter, logger) {
+  let registry = await readRegistry(logger)
+  if (!registry) {
+    registry = { activeId: null, graphs: [] }
+    if (await adapter.hasLegacy()) {
+      const now = new Date().toISOString()
+      await adapter.migrateLegacy(DEFAULT_GRAPH_ID)
+      registry.graphs.push({ id: DEFAULT_GRAPH_ID, name: DEFAULT_GRAPH_NAME, createdAt: now, updatedAt: now })
+      registry.activeId = DEFAULT_GRAPH_ID
+      logger?.info?.('paper-graph: 旧图谱已迁移为「默认图谱」')
+    }
+    await writeRegistry(registry)
+  }
+
+  const queue = serialise()
+  const active = () => registry.graphs.find((graph) => graph.id === registry.activeId) ?? null
+  const requireActive = () => {
+    const graph = active()
+    if (!graph) throw new Error(NO_GRAPH_MESSAGE)
+    return graph
+  }
+  const touch = (graph) => {
+    graph.updatedAt = new Date().toISOString()
+    return graph
+  }
+  const findGraph = (id) => {
+    const graph = registry.graphs.find((entry) => entry.id === id)
+    if (!graph) throw new Error(`没有这张图谱：${id}`)
+    return graph
+  }
+
+  return {
+    backend: adapter.backend,
+    get path() {
+      return adapter.path ? adapter.path() : null
+    },
+    async library() {
+      const graphs = []
+      for (const graph of registry.graphs) {
+        graphs.push({ ...graph, active: graph.id === registry.activeId, paperCount: await adapter.countPapers(graph.id) })
+      }
+      const current = active()
+      return { activeId: registry.activeId, active: current ? { ...current } : null, graphs }
+    },
+    createGraph(name) {
+      return queue(async () => {
+        const now = new Date().toISOString()
+        const graph = {
+          id: newGraphId(),
+          name: cleanGraphName(name, `图谱 ${registry.graphs.length + 1}`),
+          createdAt: now,
+          updatedAt: now,
+        }
+        registry.graphs.push(graph)
+        registry.activeId = graph.id
+        await adapter.dropGraph(graph.id)
+        await writeRegistry(registry)
+        logger?.info?.(`paper-graph: created graph ${graph.name} (${graph.id})`)
+        return { ...graph }
+      })
+    },
+    selectGraph(id) {
+      return queue(async () => {
+        const graph = touch(findGraph(id))
+        registry.activeId = graph.id
+        await writeRegistry(registry)
+        return { ...graph }
+      })
+    },
+    renameGraph(id, name) {
+      return queue(async () => {
+        const graph = findGraph(id)
+        graph.name = cleanGraphName(name, graph.name)
+        await writeRegistry(registry)
+        return { ...touch(graph) }
+      })
+    },
+    deleteGraph(id) {
+      return queue(async () => {
+        const index = registry.graphs.findIndex((graph) => graph.id === id)
+        const graph = findGraph(id)
+        registry.graphs.splice(index, 1)
+        await adapter.dropGraph(id)
+        if (registry.activeId === id) {
+          registry.activeId = registry.graphs[index]?.id ?? registry.graphs[index - 1]?.id ?? null
+        }
+        await writeRegistry(registry)
+        logger?.info?.(`paper-graph: deleted graph ${graph.name} (${graph.id})`)
+        return { ...graph }
+      })
+    },
+    async snapshot() {
+      const graph = active()
+      if (!graph) return emptyGraph()
+      return adapter.snapshot(graph.id)
+    },
     putPaper(value) {
       const record = paperSchema.parse(value)
       return queue(async () => {
-        upsert(state.papers, (item) => item.id, record)
-        await flush()
+        await adapter.putRecord(requireActive().id, TABLES.papers, record)
         return record
       })
     },
     putConcept(value) {
       const record = conceptSchema.parse(value)
       return queue(async () => {
-        upsert(state.concepts, (item) => item.id, record)
-        await flush()
+        await adapter.putRecord(requireActive().id, TABLES.concepts, record)
         return record
       })
     },
     putCitationEdge(value) {
       const record = citationEdgeSchema.parse(value)
       return queue(async () => {
-        upsert(state.citationEdges, (item) => `${item.from}_${item.to}`, record)
-        await flush()
+        await adapter.putRecord(requireActive().id, TABLES.citationEdges, record)
         return record
       })
     },
     putConceptPaper(value) {
       const record = conceptPaperSchema.parse(value)
       return queue(async () => {
-        upsert(state.conceptPapers, (item) => `${item.conceptId}_${item.paperId}`, record)
-        await flush()
+        await adapter.putRecord(requireActive().id, TABLES.conceptPapers, record)
         return record
       })
     },
     putConceptEdge(value) {
       const record = conceptEdgeSchema.parse(value)
       return queue(async () => {
-        upsert(state.conceptEdges, (item) => conceptEdgeKey(item.a, item.b, item.type), record)
-        await flush()
+        await adapter.putRecord(requireActive().id, TABLES.conceptEdges, record)
         return record
       })
     },
     putMeta(value) {
       const record = metaSchema.parse(value)
       return queue(async () => {
-        state.meta = record
-        await flush()
+        await adapter.putMeta(requireActive().id, record)
         return record
       })
     },
     deletePaper(id) {
-      return queue(async () => {
-        const before = state.papers.length
-        state.papers = state.papers.filter((item) => item.id !== id)
-        await flush()
-        return before !== state.papers.length
-      })
+      return queue(() => adapter.deleteRecord(requireActive().id, TABLES.papers, id))
     },
     deleteCitationEdge(from, to) {
-      return queue(async () => {
-        const key = `${from}_${to}`
-        const before = state.citationEdges.length
-        state.citationEdges = state.citationEdges.filter((item) => `${item.from}_${item.to}` !== key)
-        await flush()
-        return before !== state.citationEdges.length
-      })
+      return queue(() => adapter.deleteRecord(requireActive().id, TABLES.citationEdges, citationEdgeKey(from, to)))
     },
-    async reset() {
-      await queue(async () => {
-        state = emptyGraph()
-        await flush()
+    reset() {
+      return queue(async () => {
+        await adapter.clearGraph(requireActive().id)
       })
-      logger?.info?.(`paper-graph: cleared ${path}`)
     },
     async close() {
       await queue(async () => {})
+      await adapter.close()
     },
   }
 }
 
 /**
- * Open the graph store. Tries the DSH storage domain first and falls back to a
- * single JSON document when the service is missing or refuses to open.
+ * Open the graph library. Tries the DSH storage domain first and falls back to one
+ * JSON document per graph when the service is missing or refuses to open.
  */
 export async function openStore(ctx, config, logger) {
-  const wantFile = config.storage === 'file'
-  if (!wantFile) {
+  if (config.storage !== 'file') {
     try {
-      return await openDsdStore(ctx, logger)
+      const service = ctx?.get ? ctx.get('storageDomain') : null
+      if (!service) throw new Error('storageDomain service is unavailable in this profile')
+      const domain = await service.open(DOMAIN_SPEC)
+      return openLibrary(createDsdAdapter(domain, logger), logger)
     } catch (error) {
       logger?.warn?.(`paper-graph: storage domain unavailable (${String(error?.message ?? error)}), falling back to a JSON file`)
     }
   }
-  return openFileStore(ctx, logger)
+  return openLibrary(createFileAdapter(logger), logger)
 }

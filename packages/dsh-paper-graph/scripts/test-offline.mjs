@@ -38,6 +38,8 @@ const config = resolveConfig({
   concepts: { min: 4, max: 8 },
 })
 const store = await openStore(fakeCtx, config, logger)
+// 多图谱库：空库不允许写入，先建一张图（与面板里点「新建图谱」等价）。
+await store.createGraph('离线自测图')
 const runtime = { store: async () => store, config }
 registerTools({ ctx: fakeCtx, config, runtime, logger })
 

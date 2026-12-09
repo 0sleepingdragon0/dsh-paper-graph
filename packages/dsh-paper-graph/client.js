@@ -150,6 +150,26 @@ const DICT = {
     'edge.contrasts': '对比',
     'action.exportPng': '导出 PNG',
     'action.importGraph': '导入图谱',
+    'action.newGraph': '新建图谱',
+    'graphs.open': '打开图谱库',
+    'graphs.current': '图谱：{name}',
+    'graphs.title': '图谱库',
+    'graphs.close': '关闭',
+    'graphs.active': '当前',
+    'graphs.papers': '{count} 篇论文',
+    'graphs.created': '创建于 {date}',
+    'graphs.switch': '切换',
+    'graphs.rename': '重命名',
+    'graphs.rename.save': '保存',
+    'graphs.rename.cancel': '取消',
+    'graphs.delete': '删除',
+    'graphs.delete.confirm': '确认删除',
+    'graphs.create.title': '新建图谱',
+    'graphs.create.body': '新图谱从空白开始：建好后用「新增论文」或「检索站点」往里加内容。每张图谱的数据互相独立。',
+    'graphs.name.placeholder': '图谱名，例如：扩散模型综述',
+    'graphs.create.action': '新建',
+    'graphs.empty': '还没有任何图谱。在上面起个名字，新建一张开始。',
+    'graphs.hint': '论文目录、站点接入、凭据和导出设置对所有图谱共享；删除图谱只会清掉这张图的论文/概念/关系记录，论文目录里的 PDF 不会被删。',
     'import.title': '导入图谱',
     'import.close': '关闭',
     'import.demo.title': '演示图谱',
@@ -399,6 +419,26 @@ const DICT = {
     'edge.contrasts': 'contrasts',
     'action.exportPng': 'Export PNG',
     'action.importGraph': 'Import graph',
+    'action.newGraph': 'New graph',
+    'graphs.open': 'Open the graph library',
+    'graphs.current': 'Graph: {name}',
+    'graphs.title': 'Graph library',
+    'graphs.close': 'Close',
+    'graphs.active': 'current',
+    'graphs.papers': '{count} papers',
+    'graphs.created': 'created {date}',
+    'graphs.switch': 'Open',
+    'graphs.rename': 'Rename',
+    'graphs.rename.save': 'Save',
+    'graphs.rename.cancel': 'Cancel',
+    'graphs.delete': 'Delete',
+    'graphs.delete.confirm': 'Confirm delete',
+    'graphs.create.title': 'Create a graph',
+    'graphs.create.body': 'A new graph starts empty: add papers with “Add paper” or a source site afterwards. Every graph keeps its own data.',
+    'graphs.name.placeholder': 'Graph name, e.g. Diffusion survey',
+    'graphs.create.action': 'Create',
+    'graphs.empty': 'No graphs yet. Name one above and create it to start.',
+    'graphs.hint': 'Paper directory, source sites, credentials and export settings are shared by every graph; deleting a graph clears only its paper / concept / relation records, never the PDFs in the paper directory.',
     'import.title': 'Import a graph',
     'import.close': 'Close',
     'import.demo.title': 'Demo graph',
@@ -4056,6 +4096,259 @@ function ImportDialog({ t, onClose, onImport }) {
   )
 }
 
+/**
+ * The graph library: every entry is an independent set of papers, concepts and
+ * relations. A new graph starts empty, switching reloads the canvas, and deleting
+ * a graph only drops its records — the PDFs in the paper directory stay.
+ */
+function GraphLibraryDialog({ t, lib, onClose, onChanged }) {
+  const [name, setName] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState(null)
+  const [renamingId, setRenamingId] = React.useState(null)
+  const [renameValue, setRenameValue] = React.useState('')
+  const [confirmId, setConfirmId] = React.useState(null)
+
+  const post = async (body) => {
+    setBusy(true)
+    setError(null)
+    try {
+      const response = await fetch('/api/paper-graph/graphs', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok || payload?.error) throw new Error(payload?.error ?? `HTTP ${response.status}`)
+      onChanged(payload)
+      return true
+    } catch (cause) {
+      setError(cause?.message ?? String(cause))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const create = async () => {
+    if (busy) return
+    if (await post({ action: 'create', name })) setName('')
+  }
+  const switchTo = async (id) => {
+    if (busy || id === lib?.activeId) return
+    await post({ action: 'select', id })
+  }
+  const renameStart = (graph) => {
+    setRenamingId(graph.id)
+    setRenameValue(graph.name)
+    setConfirmId(null)
+  }
+  const renameCommit = async () => {
+    const value = renameValue.trim()
+    if (!value) return
+    if (await post({ action: 'rename', id: renamingId, name: value })) setRenamingId(null)
+  }
+  const remove = async (id) => {
+    // Two steps: the first click arms the row, the second one deletes it.
+    if (confirmId !== id) {
+      setConfirmId(id)
+      setRenamingId(null)
+      return
+    }
+    if (await post({ action: 'delete', id })) setConfirmId(null)
+  }
+
+  const graphs = lib?.graphs ?? []
+  const row = (graph) => {
+    const active = graph.id === lib?.activeId
+    const renaming = renamingId === graph.id
+    const inputStyle = {
+      fontSize: 12,
+      padding: '3px 6px',
+      borderRadius: 6,
+      border: '1px solid var(--dsw-alias-border-l2)',
+      background: 'var(--dsw-alias-bg-layer-1)',
+      color: 'var(--dsw-alias-label-primary)',
+    }
+    return h(
+      'div',
+      {
+        key: graph.id,
+        style: {
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          padding: '8px 10px',
+          borderRadius: 8,
+          border: `1px solid ${active ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l1)'}`,
+          background: active ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
+        },
+      },
+      h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: '1 1 auto' } },
+        renaming
+          ? h('input', {
+              value: renameValue,
+              onChange: (event) => setRenameValue(event.target.value),
+              onKeyDown: (event) => {
+                if (event.key === 'Enter') void renameCommit()
+                if (event.key === 'Escape') setRenamingId(null)
+              },
+              autoFocus: true,
+              style: inputStyle,
+            })
+          : h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+              h(
+                'span',
+                {
+                  style: {
+                    fontSize: 13,
+                    fontWeight: active ? 600 : 500,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  },
+                },
+                graph.name,
+              ),
+              active
+                ? h(
+                    'span',
+                    {
+                      style: {
+                        fontSize: 10,
+                        padding: '1px 6px',
+                        borderRadius: 999,
+                        border: '1px solid var(--dsw-alias-brand-primary)',
+                        color: 'var(--dsw-alias-brand-primary)',
+                        whiteSpace: 'nowrap',
+                      },
+                    },
+                    t('graphs.active'),
+                  )
+                : null,
+            ),
+        h(
+          'span',
+          { style: { fontSize: 11, color: 'var(--dsw-alias-label-caption)' } },
+          [
+            t('graphs.papers', { count: String(graph.paperCount ?? 0) }),
+            graph.createdAt ? t('graphs.created', { date: String(graph.createdAt).slice(0, 10) }) : '',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        ),
+      ),
+      renaming
+        ? h(
+            'div',
+            { style: { display: 'flex', gap: 6, flex: '0 0 auto' } },
+            h(PrimaryButton, { onClick: () => void renameCommit(), disabled: busy, primary: true }, t('graphs.rename.save')),
+            h(PrimaryButton, { onClick: () => setRenamingId(null) }, t('graphs.rename.cancel')),
+          )
+        : h(
+            'div',
+            { style: { display: 'flex', gap: 6, flex: '0 0 auto' } },
+            active ? null : h(PrimaryButton, { onClick: () => void switchTo(graph.id), disabled: busy }, t('graphs.switch')),
+            h(PrimaryButton, { onClick: () => renameStart(graph), disabled: busy }, t('graphs.rename')),
+            h(
+              PrimaryButton,
+              { onClick: () => void remove(graph.id), disabled: busy },
+              confirmId === graph.id ? t('graphs.delete.confirm') : t('graphs.delete'),
+            ),
+          ),
+    )
+  }
+
+  return h(
+    'div',
+    {
+      onClick: onClose,
+      style: {
+        position: 'absolute',
+        inset: 0,
+        display: 'grid',
+        placeItems: 'center',
+        background: 'rgba(0, 0, 0, 0.35)',
+        zIndex: 20,
+      },
+    },
+    h(
+      'div',
+      {
+        onClick: (event) => event.stopPropagation(),
+        style: {
+          width: '100%',
+          maxWidth: 560,
+          maxHeight: '80vh',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+          padding: '16px 18px',
+          borderRadius: 12,
+          background: 'var(--dsw-alias-bg-overlay)',
+          border: '1px solid var(--dsw-alias-border-l2)',
+          boxShadow: '0 18px 48px rgba(0, 0, 0, 0.28)',
+        },
+      },
+      h(
+        'div',
+        { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
+        h('div', { style: { fontSize: 15, fontWeight: 600 } }, t('graphs.title')),
+        h(IconButton, { onClick: onClose, title: t('graphs.close') }, t('graphs.close')),
+      ),
+      h(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            padding: '12px 14px',
+            borderRadius: 10,
+            border: '1px solid var(--dsw-alias-border-l1)',
+            background: 'var(--dsw-alias-bg-layer-1)',
+          },
+        },
+        h('div', { style: { fontSize: 13, fontWeight: 600 } }, t('graphs.create.title')),
+        h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.7 } }, t('graphs.create.body')),
+        h(
+          'div',
+          { style: { display: 'flex', gap: 8, alignItems: 'center' } },
+          h('input', {
+            value: name,
+            placeholder: t('graphs.name.placeholder'),
+            onChange: (event) => setName(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter') void create()
+            },
+            style: {
+              flex: '1 1 auto',
+              fontSize: 12,
+              padding: '5px 8px',
+              borderRadius: 6,
+              border: '1px solid var(--dsw-alias-border-l2)',
+              background: 'var(--dsw-alias-bg-base)',
+              color: 'var(--dsw-alias-label-primary)',
+            },
+          }),
+          h(PrimaryButton, { onClick: () => void create(), disabled: busy, primary: true }, t('graphs.create.action')),
+        ),
+      ),
+      h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto', minHeight: 0 } },
+        graphs.length ? graphs.map(row) : h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-caption)' } }, t('graphs.empty')),
+      ),
+      error ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-state-error-primary)' } }, error) : null,
+      h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-caption)', lineHeight: 1.7 } }, t('graphs.hint')),
+    ),
+  )
+}
+
 /** The slot component: header, filters, canvas and the two rails. */
 function PaperGraphPanel(props) {
   const t = props.t ?? ((key) => key)
@@ -4077,6 +4370,9 @@ function PaperGraphPanel(props) {
   /** An imported graph replaces the live payload for display only; it never writes to the store. */
   const [imported, setImported] = React.useState(null)
   const [importOpen, setImportOpen] = React.useState(false)
+  /** { activeId, active, graphs } from /api/paper-graph/graphs; null until the first read. */
+  const [lib, setLib] = React.useState(null)
+  const [graphsOpen, setGraphsOpen] = React.useState(false)
   const [addOpen, setAddOpen] = React.useState(false)
   const [sourceOpen, setSourceOpen] = React.useState(false)
   /** { current, latest, hasUpdate } from /api/paper-graph/version, for the header chip. */
@@ -4162,6 +4458,33 @@ function PaperGraphPanel(props) {
     void load()
     return () => abortRef.current?.abort()
   }, [load])
+
+  /** Quiet probe: a missing library just hides the chip and the dialog's list. */
+  const refreshLibrary = React.useCallback(async () => {
+    try {
+      const response = await fetch('/api/paper-graph/graphs', { headers: { accept: 'application/json' } })
+      if (!response.ok) return
+      const payload = await response.json()
+      if (payload && !payload.error) setLib(payload)
+    } catch {
+      // informational only
+    }
+  }, [])
+
+  React.useEffect(() => {
+    void refreshLibrary()
+  }, [refreshLibrary])
+
+  // Create / switch / rename / delete all answer with the fresh library; the canvas
+  // then reloads from the new active graph so the two views never disagree.
+  const onLibraryChange = React.useCallback(
+    (payload) => {
+      setLib(payload)
+      setImported(null)
+      void load()
+    },
+    [load],
+  )
 
   // Re-render on a language change: the panel's own override, or the DSH locale
   // (the sidebar entry and every string are resolved during render, so bumping a
@@ -4293,6 +4616,34 @@ function PaperGraphPanel(props) {
         h('div', { style: { fontSize: 14, fontWeight: 600 } }, t('panel.title')),
         h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-caption)' } }, t('panel.subtitle')),
       ),
+      lib?.active
+        ? h(
+            'button',
+            {
+              type: 'button',
+              onClick: () => setGraphsOpen(true),
+              title: t('graphs.open'),
+              style: {
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '3px 9px',
+                fontSize: 11,
+                borderRadius: 999,
+                border: '1px solid var(--dsw-alias-border-l1)',
+                background: 'transparent',
+                color: 'var(--dsw-alias-label-secondary)',
+                cursor: 'pointer',
+                maxWidth: 220,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                flex: '0 0 auto',
+              },
+            },
+            t('graphs.current', { name: lib.active.name }),
+          )
+        : null,
       h(Chip, { value: stats.papers ?? 0, label: t('stats.papers') }),
       h(Chip, { value: stats.concepts ?? 0, label: t('stats.concepts') }),
       h(Chip, { value: stats.citationEdges ?? 0, label: t('stats.citation') }),
@@ -4348,6 +4699,7 @@ function PaperGraphPanel(props) {
         { onClick: () => setImportOpen(true), title: t('action.importGraph'), active: Boolean(imported) },
         t('action.importGraph'),
       ),
+      h(IconButton, { onClick: () => setGraphsOpen(true), title: t('action.newGraph'), active: graphsOpen }, t('action.newGraph')),
       h(IconButton, { onClick: () => setAddOpen(true), title: t('action.addPaper') }, t('action.addPaper')),
       h(IconButton, { onClick: () => setSourceOpen(true), title: t('action.searchSource') }, t('action.searchSource')),
       locale?.setOverride
@@ -4573,6 +4925,7 @@ function PaperGraphPanel(props) {
       data?.meta?.calls ? h('span', null, `${data.meta.calls} calls`) : null,
     ),
     importOpen ? h(ImportDialog, { t, onClose: () => setImportOpen(false), onImport: openImported }) : null,
+    graphsOpen ? h(GraphLibraryDialog, { t, lib, onClose: () => setGraphsOpen(false), onChanged: onLibraryChange }) : null,
     addOpen
       ? h(AddPaperDialog, {
           t,

@@ -16,6 +16,10 @@ import path from 'node:path'
 const CURRENT_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 
 const papersDir = await mkdtemp(path.join(tmpdir(), 'pg-route-'))
+// The graph library keeps its registry under DSH_HOME; point it at a temp home so
+// the test never touches the developer's real graph list.
+const homeDir = await mkdtemp(path.join(tmpdir(), 'pg-route-home-'))
+process.env.DSH_HOME = homeDir
 
 // Version checks probe three public endpoints. Stub fetch before `apply` runs so
 // the service captures the stub, the test stays offline, and the result does not
@@ -126,6 +130,9 @@ const fakeCtx = {
                 },
                 async delete(key) {
                   return store.delete(key)
+                },
+                async deleteMany(keys) {
+                  for (const key of keys) store.delete(key)
                 },
                 async update(key, mutate) {
                   const next = mutate(store.get(key))
@@ -522,6 +529,36 @@ check('update falls back to a command without the market', updateFallback.ok ===
 check('update fallback carries a runnable command', String(updateFallback.install?.command ?? '').includes('dsh-paper-graph'), updateFallback.install?.command)
 const updatePut = await updateRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/update', { method: 'PUT', body: '{}' }))
 check('update route rejects other methods', updatePut.status === 405, String(updatePut.status))
+
+// ---- graph library route ----
+// Runs last: creating a graph switches the active one, which would empty the
+// payload every earlier assertion reads.
+const graphsRoute = routes.find((route) => route.path === '/api/paper-graph/graphs')
+check('registers one graphs route for GET and POST', graphsRoute?.methods?.join(',') === 'GET,POST', graphsRoute?.methods?.join(','))
+const graphsRequest = (body) =>
+  graphsRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/graphs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
+const lib0 = await (await graphsRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/graphs'))).json()
+check('library lists the migrated default graph', lib0.graphs?.length === 1 && lib0.active?.name === '默认图谱', JSON.stringify(lib0))
+const libCreated = await (await graphsRequest({ action: 'create', name: '路由测试图' })).json()
+check('create adds a graph and switches to it', libCreated.graphs?.length === 2 && libCreated.active?.name === '路由测试图', JSON.stringify(libCreated.active))
+const newGraphId = libCreated.active?.id
+const emptyPayload = await (await graphRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/graph'))).json()
+check('the new graph starts empty on the canvas route', emptyPayload.stats?.papers === 0 && (emptyPayload.nodes?.length ?? 0) === 0, JSON.stringify(emptyPayload.stats))
+const defaultId = lib0.active?.id
+const libBack = await (await graphsRequest({ action: 'select', id: defaultId })).json()
+check('select switches back to the default graph', libBack.active?.id === defaultId && libBack.graphs.find((graph) => graph.id === defaultId)?.active === true, JSON.stringify(libBack.active))
+const backPayload = await (await graphRoute.fetch(new Request('http://127.0.0.1/api/paper-graph/graph'))).json()
+check('default graph data survives the round trip', backPayload.stats?.papers >= 1, JSON.stringify(backPayload.stats))
+const libRenamed = await (await graphsRequest({ action: 'rename', id: newGraphId, name: '改名后' })).json()
+check('rename updates the entry name', libRenamed.graphs.some((graph) => graph.id === newGraphId && graph.name === '改名后'), JSON.stringify(libRenamed.graphs.map((graph) => graph.name)))
+const libDeleted = await (await graphsRequest({ action: 'delete', id: newGraphId })).json()
+check('delete drops the entry and keeps the active one', libDeleted.graphs.length === 1 && libDeleted.active?.id === defaultId, JSON.stringify(libDeleted.graphs.map((graph) => graph.name)))
+const badAction = await graphsRequest({ action: 'nope' })
+check('unknown action answers 400', badAction.status === 400, String(badAction.status))
+const emptyName = await graphsRequest({ action: 'rename', id: defaultId, name: '  ' })
+check('an empty graph name answers 400', emptyName.status === 400, String(emptyName.status))
+
+await rm(homeDir, { recursive: true, force: true })
 
 if (failures.length > 0) {
   console.log(`\n${failures.length} CHECK(S) FAILED`)

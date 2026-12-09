@@ -52,6 +52,17 @@
 
 演示图谱用 `node scripts/build-demo.mjs [存储目录]` 重新生成（默认读 `~/.dsh/storages/paper_graph`），生成后不用重启，路由按文件 mtime 缓存。
 
+### 图谱库（多张图）
+
+标题栏「新增论文」旁的「新建图谱」和标题下的「图谱：…」chip 打开**图谱库**：一张图一套数据，互不干扰。
+
+- **新建**：起个名字点「新建」，建好即切换过去，并从空白开始；之前那张图原样保留；
+- **切换**：列表里点「切换」回到任意一张图，画布立刻换成它的内容（导入预览会被收起）；
+- **重命名 / 删除**：重命名就地改；删除要再点一次「确认删除」——只清掉这张图的论文、概念与关系记录，**论文目录里的 PDF 不会被删**，别的图也不受影响；
+- 允许一张图都不剩：全删掉后画布是空的，再新建一张就能继续用。
+
+论文目录、站点接入、凭据与导出设置对所有图共享；「新增论文」「检索站点」加进来的论文都进当前那张图。升级前已有的一份图会自动变成「默认图谱」，不用手动迁移。
+
 ### 新增论文
 
 标题栏的「新增论文」可以不离开面板往图里加节点：
@@ -150,10 +161,11 @@ node scripts/check-queries.mjs   # 对已有图跑 12 条模糊查询（需先�
 
 ## 数据放在哪
 
-- `dsd` 后端：`%DSH_HOME%\storages\paper_graph\{papers,concepts,citation_edges,concept_papers,concept_edges,meta}\*.json`，一条记录一个文件。
-- `file` 后端：`%DSH_HOME%\storages\paper_graph\graph.json`。
+- `dsd` 后端：`%DSH_HOME%\storages\paper_graph\{papers,concepts,citation_edges,concept_papers,concept_edges,meta}\*.json`，一条记录一个文件；每张图谱的记录键带 `<图谱 id>\u0001` 前缀，升级前没有前缀的记录归「默认图谱」。
+- `file` 后端：`%DSH_HOME%\storages\paper_graph\graphs\<图谱 id>.json`，一张图谱一个文件。
+- 图谱列表在 `%DSH_HOME%\storages\paper_graph\graphs.json`（当前图、名字、创建时间）。
 
-`papergraph_reset` 会清空这个域里的记录，但不会删除 PDF。
+`papergraph_reset` / 删除图谱只清空这张图的记录，不会删除 PDF；旧版单文件 `graph.json` 会迁移成「默认图谱」并改名 `graph.json.migrated` 备份。
 
 ## 隐私与边界
 

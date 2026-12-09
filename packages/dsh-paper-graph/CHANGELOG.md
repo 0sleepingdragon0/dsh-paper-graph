@@ -8,6 +8,24 @@
 
 每次发版都要：改 `package.json` 的 `version` → 在本文件顶部加一节 → 打 `vX.Y.Z` tag 并推 Release。面板里的「关于与更新」读的就是这里的 `version` 与 GitHub Release / npm 的最新版。
 
+## [0.7.0] - 2026-12-09
+
+一张图不够用了：面板里加了「图谱库」，可以新建、切换、重命名、删除多张互不干扰的图。
+
+### Added
+
+- **图谱库**：标题栏「新建图谱」或标题下的「图谱：…」chip 打开。新建（起名、建好即切换、从空白开始）、切换（画布立刻换成该图）、重命名、删除（再点一次确认；只清这张图的记录，不动论文目录里的 PDF）；允许一张都不剩，空库时提示先新建。
+- **每图独立存储**：`dsd` 后端按 `<图谱 id>\u0001` 前缀隔离记录，`file` 后端一张图一个 `graphs/<id>.json`；图谱列表在 `graphs.json`。
+- **旧数据自动迁移**：升级前的那份图变成「默认图谱」（`file` 后端把 `graph.json` 改名 `graph.json.migrated` 备份）。
+- 路由 `GET/POST /api/paper-graph/graphs`（`create` / `select` / `rename` / `delete`）。
+- 测试：新增 `scripts/test-storage.mjs`（30 项：隔离、切换、重命名、删除回落、允许零图、迁移、DSD 前缀），路由测试补图谱接口 9 项。
+
+### Changed
+
+- `store` 门面在原有 API 上增加 `library()` / `createGraph()` / `selectGraph()` / `renameGraph()` / `deleteGraph()`；`snapshot` 与各 `put*` 只作用于当前图，空库写入会明确报错而不是静默丢数据。
+- 论文目录、站点接入、凭据、导出设置对所有图共享。
+- 文档：README 新增「图谱库」一节并更新「数据放在哪」。
+
 ## [0.6.0] - 2026-12-09
 
 检索结果不再只是「有全文 / 无全文」一行字：点卡片就地展开详情，能下载的直接给一个「下载并导入」按钮。

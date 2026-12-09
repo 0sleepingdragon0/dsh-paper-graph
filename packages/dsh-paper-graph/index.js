@@ -265,6 +265,7 @@ function applyHost(ctx, config) {
 
   registerPanelRoute(ctx, config, runtime)
   registerSettingsRoute(ctx, config, settings)
+  registerGraphLibraryRoute(ctx, runtime)
   registerDemoRoute(ctx)
   registerIntakeRoutes(ctx, runtime, intake)
   registerSourceRoutes(ctx, sourceSettings, hub, importer)
@@ -369,6 +370,70 @@ function registerSettingsRoute(ctx, config, settings) {
             throw Object.assign(new Error('请求体必须是 JSON 对象'), { statusCode: 400 })
           }
           return Response.json(await settings.write(body), { headers: { 'cache-control': 'no-store' } })
+        } catch (error) {
+          return jsonError(error)
+        }
+      },
+    })
+  })
+}
+
+/**
+ * The graph library: list the graphs on disk, and create / switch / rename /
+ * delete them. The route registry keys routes by pathname, so POST carries an
+ * `action` instead of using one path per verb. Settings (paper directory, source
+ * sites, credentials, export) stay global: only the graph data is per library entry.
+ * Deleting a graph removes its records and the PDFs in the paper directory are
+ * left untouched.
+ */
+function registerGraphLibraryRoute(ctx, runtime) {
+  ctx.inject(['connection'], (connectionCtx) => {
+    const connection = connectionCtx.get('connection')
+    if (!connection?.fetch?.register) {
+      recordRouteStatus('graphs', 'connection 服务不可用')
+      return
+    }
+    registerFetchRoute(connection, 'graphs', {
+      path: '/api/paper-graph/graphs',
+      methods: ['GET', 'POST'],
+      requestBody: 'buffered',
+      fetch: async (request) => {
+        try {
+          const store = await runtime.store()
+          if (request.method === 'GET') {
+            return Response.json(await store.library(), { headers: { 'cache-control': 'no-store' } })
+          }
+          if (request.method !== 'POST') {
+            return Response.json({ error: `不支持的方法 ${request.method}` }, { status: 405 })
+          }
+          let body
+          try {
+            body = await request.json()
+          } catch {
+            throw Object.assign(new Error('请求体不是合法 JSON'), { statusCode: 400 })
+          }
+          if (!body || typeof body !== 'object' || Array.isArray(body)) {
+            throw Object.assign(new Error('请求体必须是 JSON 对象'), { statusCode: 400 })
+          }
+          const action = typeof body.action === 'string' ? body.action : ''
+          const id = typeof body.id === 'string' ? body.id : ''
+          const name = typeof body.name === 'string' ? body.name : ''
+          if (action === 'create') {
+            await store.createGraph(name)
+          } else if (action === 'select') {
+            if (!id) throw Object.assign(new Error('缺少图谱 id'), { statusCode: 400 })
+            await store.selectGraph(id)
+          } else if (action === 'rename') {
+            if (!id) throw Object.assign(new Error('缺少图谱 id'), { statusCode: 400 })
+            if (!name.trim()) throw Object.assign(new Error('图谱名不能为空'), { statusCode: 400 })
+            await store.renameGraph(id, name)
+          } else if (action === 'delete') {
+            if (!id) throw Object.assign(new Error('缺少图谱 id'), { statusCode: 400 })
+            await store.deleteGraph(id)
+          } else {
+            throw Object.assign(new Error(`不支持的操作：${action || '(空)'}`), { statusCode: 400 })
+          }
+          return Response.json(await store.library(), { headers: { 'cache-control': 'no-store' } })
         } catch (error) {
           return jsonError(error)
         }
