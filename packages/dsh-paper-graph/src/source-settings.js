@@ -14,6 +14,8 @@ const MAX_MAILTO = 200
 const MAX_KEY_LENGTH = 400
 const MAX_SEARCH_LIMIT = 50
 const MAX_DAILY_LIMIT = 500
+const MAX_BROWSER_PATH = 500
+const MAX_BROWSER_IDLE_MS = 3600000
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '')
 
@@ -47,13 +49,16 @@ export const secretSlot = (adapterId, fieldKey) => `${adapterId}.${fieldKey}`
  * @param options.ctx plugin context (credentials, configEditor, fiber)
  * @param options.config resolved plugin config snapshot
  */
-export function createSourceSettings({ ctx, config }) {
+export function createSourceSettings({ ctx, config, browser = null }) {
   const initial = config?.sources ?? {}
   const state = {
     enabled: Array.isArray(initial.enabled) ? [...initial.enabled] : [...DEFAULT_ENABLED],
     mailto: text(initial.mailto),
     searchLimit: Number.isFinite(initial.searchLimit) ? initial.searchLimit : 20,
     dailyImportLimit: Number.isFinite(initial.dailyImportLimit) ? initial.dailyImportLimit : 50,
+    browserPath: text(initial.browserPath),
+    browserHeadless: initial.browserHeadless !== false,
+    browserIdleMs: Number.isFinite(initial.browserIdleMs) ? initial.browserIdleMs : 180000,
   }
 
   /** Credential payload handed to the source hub: `mailto` plus secret values. */
@@ -74,6 +79,11 @@ export function createSourceSettings({ ctx, config }) {
       dailyImportLimit: state.dailyImportLimit,
       credentialKey: SOURCES_CREDENTIAL_KEY,
       credentialsAvailable: available,
+      browserSettings: {
+        path: state.browserPath,
+        headless: state.browserHeadless,
+        idleMs: state.browserIdleMs,
+      },
       configEditable: typeof ctx.get('configEditor')?.edit === 'function' && ctx.fiber?.entry !== undefined,
       sites: catalogue().map((site) => ({
         id: site.id,
@@ -81,6 +91,7 @@ export function createSourceSettings({ ctx, config }) {
         description: site.description,
         homepage: site.homepage,
         providesPdf: site.providesPdf,
+        requiresBrowser: site.requiresBrowser === true,
         limits: site.limits,
         enabled: enabledSet.has(site.id),
         credentials: (site.credentialFields ?? []).map((field) => {
@@ -121,6 +132,9 @@ export function createSourceSettings({ ctx, config }) {
     const nextMailto = patch.mailto === undefined ? state.mailto : text(patch.mailto)
     const nextSearchLimit = patch.searchLimit === undefined ? state.searchLimit : Number(patch.searchLimit)
     const nextDailyLimit = patch.dailyImportLimit === undefined ? state.dailyImportLimit : Number(patch.dailyImportLimit)
+    const nextBrowserPath = patch.browserPath === undefined ? state.browserPath : text(patch.browserPath)
+    const nextBrowserHeadless = patch.browserHeadless === undefined ? state.browserHeadless : patch.browserHeadless !== false
+    const nextBrowserIdleMs = patch.browserIdleMs === undefined ? state.browserIdleMs : Number(patch.browserIdleMs)
 
     if (nextMailto.length > MAX_MAILTO) throw badRequest('邮箱过长')
     if (nextMailto !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextMailto)) throw badRequest('邮箱格式不对')
@@ -129,6 +143,10 @@ export function createSourceSettings({ ctx, config }) {
     }
     if (!Number.isFinite(nextDailyLimit) || nextDailyLimit < 1 || nextDailyLimit > MAX_DAILY_LIMIT) {
       throw badRequest(`每日导入上限需要在 1–${MAX_DAILY_LIMIT} 之间`)
+    }
+    if (nextBrowserPath.length > MAX_BROWSER_PATH) throw badRequest('浏览器路径过长')
+    if (!Number.isFinite(nextBrowserIdleMs) || nextBrowserIdleMs < 0 || nextBrowserIdleMs > MAX_BROWSER_IDLE_MS) {
+      throw badRequest(`浏览器闲置关闭时间需要在 0–${MAX_BROWSER_IDLE_MS / 60000} 分钟之间`)
     }
 
     const credentialPatch = patch.credential
@@ -166,6 +184,16 @@ export function createSourceSettings({ ctx, config }) {
     state.mailto = nextMailto
     state.searchLimit = Math.trunc(nextSearchLimit)
     state.dailyImportLimit = Math.trunc(nextDailyLimit)
+    state.browserPath = nextBrowserPath
+    state.browserHeadless = nextBrowserHeadless
+    state.browserIdleMs = Math.trunc(nextBrowserIdleMs)
+    // The bridge lives in `index.js`; hand it the new settings so the next
+    // search uses them without a plugin reload.
+    await browser?.configure?.({
+      executablePath: state.browserPath,
+      headless: state.browserHeadless,
+      idleMs: state.browserIdleMs,
+    })
 
     let persisted = false
     let persistError = null
@@ -181,6 +209,9 @@ export function createSourceSettings({ ctx, config }) {
             mailto: state.mailto,
             searchLimit: state.searchLimit,
             dailyImportLimit: state.dailyImportLimit,
+            browserPath: state.browserPath,
+            browserHeadless: state.browserHeadless,
+            browserIdleMs: state.browserIdleMs,
           }
           return next
         })

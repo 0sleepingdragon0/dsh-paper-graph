@@ -8,6 +8,22 @@
 
 每次发版都要：改 `package.json` 的 `version` → 在本文件顶部加一节 → 打 `vX.Y.Z` tag 并推 Release。面板里的「关于与更新」读的就是这里的 `version` 与 GitHub Release / npm 的最新版。
 
+## [0.4.0] - 2026-12-09
+
+「检索站点」多了第五家：中科院 PubScholar——中文期刊论文，很多不用登录就能直接下全文。
+
+### Added
+
+- **PubScholar 站点适配器**（`src/sources/pubscholar.js`）：按站点自己的 `strategy`（`TS=词 AND TS=词`）检索中文期刊论文，结果映射成统一的 `{title, authors, year, venue, doi, abstract, pdfUrl, pageUrl}`；站点给出的「本地下载」链接（`file.scholarin.cn/preview2?...pdf`）作为 `pdfUrl`，导入时下载后走原有索引流程。默认开启，设置里可关。
+- **本机浏览器通道**（`src/browser.js`）：站点的检索接口要求页面生成的 `signature` 与 `x-finger` 指纹，裸 HTTP 请求会被拦（403 / `A0500`）。插件用本机 Edge/Chrome 起一个临时无头标签页打开站点，通过 CDP 在页面里发同源请求，签名由 `sha1(salt+timestamp+nonce)` 现算，指纹取页面自己的匿名 `client_finger`；不登录、不保存账号信息，闲置 60 秒自动关浏览器，也不引入任何新依赖（Node ≥22 自带 `WebSocket`）。
+- 浏览器探测：设置里能看到浏览器通道状态；找不到 Edge/Chrome 时搜索会明确报「找不到可用的浏览器」，不会静默失败。
+- 测试：`scripts/test-sources.mjs` 新增 7 项 PubScholar 检查（签名、nonce、去高亮、全文链接筛选、作者去重、空标题丢弃、无浏览器返回 null）。
+
+### Changed
+
+- 作者映射优先用站点的 `author` 字符串数组（`authors` 是机构对象、没有名字）。
+- 站点目录、面板文案、README / DETAIL 同步到五个站点。
+
 ## [0.3.0] - 2026-12-09
 
 论文与概念终于连在一起：面板新增「论文·概念」二部边，选中论文时能看到它用到的概念。

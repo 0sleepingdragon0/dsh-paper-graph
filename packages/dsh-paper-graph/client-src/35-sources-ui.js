@@ -43,6 +43,15 @@ function SiteBadge({ children, tone }) {
   )
 }
 
+/** Live state of the local browser tab that PubScholar searching needs. */
+function browserLine(status, t) {
+  if (!status) return null
+  if (!status.available) return t('sites.browserMissing')
+  if (status.running) return t('sites.browserReady', { path: status.executable })
+  if (status.lastError) return t('sites.browserError', { message: status.lastError })
+  return t('sites.browserStopped')
+}
+
 /** The settings rail's "站点接入" section. */
 function SitesSettingsSection({ t }) {
   const [server, setServer] = React.useState(null)
@@ -52,6 +61,9 @@ function SitesSettingsSection({ t }) {
   const [mailto, setMailto] = React.useState('')
   const [searchLimit, setSearchLimit] = React.useState('20')
   const [dailyLimit, setDailyLimit] = React.useState('50')
+  const [browserPath, setBrowserPath] = React.useState('')
+  const [browserHeadless, setBrowserHeadless] = React.useState(true)
+  const [browserIdle, setBrowserIdle] = React.useState('3')
   const [drafts, setDrafts] = React.useState({}) // "site.field" -> value
   const [busy, setBusy] = React.useState('')
   const [message, setMessage] = React.useState(null)
@@ -63,6 +75,10 @@ function SitesSettingsSection({ t }) {
     setMailto(payload.mailto ?? '')
     setSearchLimit(String(payload.searchLimit ?? 20))
     setDailyLimit(String(payload.dailyImportLimit ?? 50))
+    const browserSettings = payload.browserSettings ?? {}
+    setBrowserPath(browserSettings.path ?? '')
+    setBrowserHeadless(browserSettings.headless !== false)
+    setBrowserIdle(String(Math.round((Number(browserSettings.idleMs) || 180000) / 60000)))
   }
 
   React.useEffect(() => {
@@ -121,6 +137,7 @@ function SitesSettingsSection({ t }) {
   if (loadError) return h('div', { style: { ...sourceMutedStyle, color: 'var(--dsw-alias-state-error-primary)' } }, t('sites.loadError', { message: loadError }))
 
   const sites = server?.sites ?? []
+  const needsBrowser = sites.some((site) => site.requiresBrowser === true && enabled.includes(site.id))
   const card = (site) =>
     h(
       'div',
@@ -144,9 +161,11 @@ function SitesSettingsSection({ t }) {
           site.name?.zh ?? site.id,
         ),
         site.providesPdf ? h(SiteBadge, { tone: 'ok' }, t('sites.providedPdf')) : h(SiteBadge, null, t('sites.keyOnly')),
+        site.requiresBrowser ? h(SiteBadge, { tone: 'warn' }, t('sites.requiresBrowser')) : null,
         h('a', { href: site.homepage, target: '_blank', rel: 'noreferrer', style: { ...sourceMutedStyle, marginLeft: 'auto' } }, '↗'),
       ),
       h('div', { style: sourceMutedStyle }, site.description?.zh ?? ''),
+      site.requiresBrowser ? h('div', { style: sourceMutedStyle }, browserLine(server?.browser, t)) : null,
       (site.credentials ?? []).map((field) => {
         const draftKey = `${site.id}.${field.key}`
         return h(
@@ -222,6 +241,34 @@ function SitesSettingsSection({ t }) {
           style: sourceInputStyle,
         })),
       ),
+      needsBrowser
+        ? h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 } },
+            h('div', { style: { ...sourceMutedStyle, fontWeight: 600 } }, t('sites.browserTitle')),
+            h(
+              'div',
+              { style: { display: 'flex', gap: 8, alignItems: 'center' } },
+              h(Field, { label: t('sites.browserPath') }, h('input', {
+                value: browserPath,
+                placeholder: t('sites.browserPathHint'),
+                onChange: (event) => setBrowserPath(event.target.value),
+                style: sourceInputStyle,
+              })),
+              h(Field, { label: t('sites.browserIdle') }, h('input', {
+                value: browserIdle,
+                inputMode: 'numeric',
+                onChange: (event) => setBrowserIdle(event.target.value),
+                style: sourceInputStyle,
+              })),
+            ),
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, ...sourceMutedStyle } },
+              h('input', { type: 'checkbox', checked: browserHeadless, onChange: () => setBrowserHeadless((current) => !current) }),
+              t('sites.browserHeadless'),
+            ),
+            h('div', { style: sourceMutedStyle }, browserLine(server?.browser, t)),
+          )
+        : null,
       h(
         'div',
         { style: { display: 'flex', alignItems: 'center', gap: 8 } },
@@ -230,7 +277,15 @@ function SitesSettingsSection({ t }) {
           {
             onClick: () =>
               void post(
-                { enabled, mailto, searchLimit: Number(searchLimit), dailyImportLimit: Number(dailyLimit) },
+                {
+                  enabled,
+                  mailto,
+                  searchLimit: Number(searchLimit),
+                  dailyImportLimit: Number(dailyLimit),
+                  browserPath,
+                  browserHeadless,
+                  browserIdleMs: Math.round((Number(browserIdle) || 0) * 60000),
+                },
                 'all',
               ),
             disabled: busy !== '' && busy !== 'all',
@@ -439,6 +494,9 @@ function SourceSearchDialog({ t, onClose, onImported, onOpenSettings }) {
         : dirs.length === 1
           ? h('div', { style: sourceMutedStyle }, t('source.dir', { dir: dirs[0] }))
           : h('div', { style: sourceMutedStyle }, t('source.noDirectory')),
+      sites.find((site) => site.id === siteId)?.requiresBrowser
+        ? h('div', { style: sourceMutedStyle }, t('source.browserHint'))
+        : null,
       error ? h('div', { style: { ...sourceMutedStyle, color: 'var(--dsw-alias-state-error-primary)' } }, error) : null,
       h(
         'div',

@@ -280,6 +280,16 @@ const DICT = {
     'sites.mailtoHint': 'OpenAlex / Crossref 的「礼貌池」要求留联系方式；填了响应更快，也会写进请求参数。',
     'sites.searchLimit': '每次检索条数',
     'sites.dailyLimit': '每天最多导入',
+    'sites.requiresBrowser': '需本机浏览器',
+    'sites.browserTitle': '浏览器（PubScholar 检索用）',
+    'sites.browserPath': '浏览器路径',
+    'sites.browserPathHint': '留空自动找 Edge / Chrome',
+    'sites.browserIdle': '闲置关闭（分钟）',
+    'sites.browserHeadless': '无头运行（不弹窗口）',
+    'sites.browserReady': '浏览器：已就绪（{path}）',
+    'sites.browserStopped': '浏览器：未启动，首次检索会自动打开',
+    'sites.browserMissing': '浏览器：找不到 Edge / Chrome，请填写上面的路径',
+    'sites.browserError': '浏览器：{message}',
     'sites.more': '知网（CNKI）需要机构订阅与授权，本插件不接入；其余站点可在后续版本按同一套适配器加入。',
     'source.title': '从站点检索论文',
     'source.loading': '正在准备…',
@@ -298,6 +308,7 @@ const DICT = {
     'source.importing': '导入中…',
     'source.importError': '导入失败：{message}',
     'source.hint': '已导入的会自动跳过；没有全文的只建元数据节点。',
+    'source.browserHint': '这个站点用本机无头浏览器代发检索：首次会慢几秒（会自己打开又关掉一个隐藏窗口），PDF 直接下载，不需要登录。',
     'source.summary': '开始索引 {queued} 篇 · 仅元数据 {metadata} · 已存在 {duplicate} · 失败 {failed}',
     'source.state.queued': '索引中',
     'source.state.metadata-only': '仅元数据',
@@ -501,6 +512,16 @@ const DICT = {
     'sites.mailtoHint': 'OpenAlex and Crossref run polite pools: a contact address gets faster responses and is sent as a request parameter.',
     'sites.searchLimit': 'Results per search',
     'sites.dailyLimit': 'Imports per day',
+    'sites.requiresBrowser': 'needs local browser',
+    'sites.browserTitle': 'Browser (used for PubScholar search)',
+    'sites.browserPath': 'Browser path',
+    'sites.browserPathHint': 'blank = auto-detect Edge / Chrome',
+    'sites.browserIdle': 'Close after idle (min)',
+    'sites.browserHeadless': 'Run headless (no window)',
+    'sites.browserReady': 'Browser: ready ({path})',
+    'sites.browserStopped': 'Browser: not running yet — the first search opens it',
+    'sites.browserMissing': 'Browser: no Edge / Chrome found — fill in the path above',
+    'sites.browserError': 'Browser: {message}',
     'sites.more': 'CNKI needs an institutional subscription and authorization, so this plugin does not integrate it. Other sites can join through the same adapter layer in a later version.',
     'source.title': 'Search papers on a site',
     'source.loading': 'Preparing…',
@@ -519,6 +540,7 @@ const DICT = {
     'source.importing': 'Importing…',
     'source.importError': 'Import failed: {message}',
     'source.hint': 'Papers already in the graph are skipped; ones without full text become metadata-only nodes.',
+    'source.browserHint': 'This site searches through a local headless browser: the first search takes a few extra seconds (a hidden window opens and closes by itself), and PDFs download directly — no login needed.',
     'source.summary': 'indexing {queued} · metadata only {metadata} · already present {duplicate} · failed {failed}',
     'source.state.queued': 'indexing',
     'source.state.metadata-only': 'metadata only',
@@ -1295,6 +1317,15 @@ function SiteBadge({ children, tone }) {
   )
 }
 
+/** Live state of the local browser tab that PubScholar searching needs. */
+function browserLine(status, t) {
+  if (!status) return null
+  if (!status.available) return t('sites.browserMissing')
+  if (status.running) return t('sites.browserReady', { path: status.executable })
+  if (status.lastError) return t('sites.browserError', { message: status.lastError })
+  return t('sites.browserStopped')
+}
+
 /** The settings rail's "站点接入" section. */
 function SitesSettingsSection({ t }) {
   const [server, setServer] = React.useState(null)
@@ -1304,6 +1335,9 @@ function SitesSettingsSection({ t }) {
   const [mailto, setMailto] = React.useState('')
   const [searchLimit, setSearchLimit] = React.useState('20')
   const [dailyLimit, setDailyLimit] = React.useState('50')
+  const [browserPath, setBrowserPath] = React.useState('')
+  const [browserHeadless, setBrowserHeadless] = React.useState(true)
+  const [browserIdle, setBrowserIdle] = React.useState('3')
   const [drafts, setDrafts] = React.useState({}) // "site.field" -> value
   const [busy, setBusy] = React.useState('')
   const [message, setMessage] = React.useState(null)
@@ -1315,6 +1349,10 @@ function SitesSettingsSection({ t }) {
     setMailto(payload.mailto ?? '')
     setSearchLimit(String(payload.searchLimit ?? 20))
     setDailyLimit(String(payload.dailyImportLimit ?? 50))
+    const browserSettings = payload.browserSettings ?? {}
+    setBrowserPath(browserSettings.path ?? '')
+    setBrowserHeadless(browserSettings.headless !== false)
+    setBrowserIdle(String(Math.round((Number(browserSettings.idleMs) || 180000) / 60000)))
   }
 
   React.useEffect(() => {
@@ -1373,6 +1411,7 @@ function SitesSettingsSection({ t }) {
   if (loadError) return h('div', { style: { ...sourceMutedStyle, color: 'var(--dsw-alias-state-error-primary)' } }, t('sites.loadError', { message: loadError }))
 
   const sites = server?.sites ?? []
+  const needsBrowser = sites.some((site) => site.requiresBrowser === true && enabled.includes(site.id))
   const card = (site) =>
     h(
       'div',
@@ -1396,9 +1435,11 @@ function SitesSettingsSection({ t }) {
           site.name?.zh ?? site.id,
         ),
         site.providesPdf ? h(SiteBadge, { tone: 'ok' }, t('sites.providedPdf')) : h(SiteBadge, null, t('sites.keyOnly')),
+        site.requiresBrowser ? h(SiteBadge, { tone: 'warn' }, t('sites.requiresBrowser')) : null,
         h('a', { href: site.homepage, target: '_blank', rel: 'noreferrer', style: { ...sourceMutedStyle, marginLeft: 'auto' } }, '↗'),
       ),
       h('div', { style: sourceMutedStyle }, site.description?.zh ?? ''),
+      site.requiresBrowser ? h('div', { style: sourceMutedStyle }, browserLine(server?.browser, t)) : null,
       (site.credentials ?? []).map((field) => {
         const draftKey = `${site.id}.${field.key}`
         return h(
@@ -1474,6 +1515,34 @@ function SitesSettingsSection({ t }) {
           style: sourceInputStyle,
         })),
       ),
+      needsBrowser
+        ? h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 } },
+            h('div', { style: { ...sourceMutedStyle, fontWeight: 600 } }, t('sites.browserTitle')),
+            h(
+              'div',
+              { style: { display: 'flex', gap: 8, alignItems: 'center' } },
+              h(Field, { label: t('sites.browserPath') }, h('input', {
+                value: browserPath,
+                placeholder: t('sites.browserPathHint'),
+                onChange: (event) => setBrowserPath(event.target.value),
+                style: sourceInputStyle,
+              })),
+              h(Field, { label: t('sites.browserIdle') }, h('input', {
+                value: browserIdle,
+                inputMode: 'numeric',
+                onChange: (event) => setBrowserIdle(event.target.value),
+                style: sourceInputStyle,
+              })),
+            ),
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, ...sourceMutedStyle } },
+              h('input', { type: 'checkbox', checked: browserHeadless, onChange: () => setBrowserHeadless((current) => !current) }),
+              t('sites.browserHeadless'),
+            ),
+            h('div', { style: sourceMutedStyle }, browserLine(server?.browser, t)),
+          )
+        : null,
       h(
         'div',
         { style: { display: 'flex', alignItems: 'center', gap: 8 } },
@@ -1482,7 +1551,15 @@ function SitesSettingsSection({ t }) {
           {
             onClick: () =>
               void post(
-                { enabled, mailto, searchLimit: Number(searchLimit), dailyImportLimit: Number(dailyLimit) },
+                {
+                  enabled,
+                  mailto,
+                  searchLimit: Number(searchLimit),
+                  dailyImportLimit: Number(dailyLimit),
+                  browserPath,
+                  browserHeadless,
+                  browserIdleMs: Math.round((Number(browserIdle) || 0) * 60000),
+                },
                 'all',
               ),
             disabled: busy !== '' && busy !== 'all',
@@ -1691,6 +1768,9 @@ function SourceSearchDialog({ t, onClose, onImported, onOpenSettings }) {
         : dirs.length === 1
           ? h('div', { style: sourceMutedStyle }, t('source.dir', { dir: dirs[0] }))
           : h('div', { style: sourceMutedStyle }, t('source.noDirectory')),
+      sites.find((site) => site.id === siteId)?.requiresBrowser
+        ? h('div', { style: sourceMutedStyle }, t('source.browserHint'))
+        : null,
       error ? h('div', { style: { ...sourceMutedStyle, color: 'var(--dsw-alias-state-error-primary)' } }, error) : null,
       h(
         'div',

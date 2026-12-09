@@ -10,9 +10,10 @@ import { arxiv } from './arxiv.js'
 import { openalex } from './openalex.js'
 import { crossref } from './crossref.js'
 import { semanticscholar } from './semanticscholar.js'
+import { pubscholar } from './pubscholar.js'
 
-export const ADAPTERS = [arxiv, openalex, crossref, semanticscholar]
-export const DEFAULT_ENABLED = ['arxiv', 'openalex', 'crossref']
+export const ADAPTERS = [arxiv, openalex, crossref, semanticscholar, pubscholar]
+export const DEFAULT_ENABLED = ['arxiv', 'openalex', 'crossref', 'pubscholar']
 
 export const adapterById = (id) => ADAPTERS.find((adapter) => adapter.id === id) ?? null
 
@@ -24,6 +25,7 @@ export function catalogue() {
     description: adapter.description,
     homepage: adapter.homepage,
     providesPdf: adapter.providesPdf,
+    requiresBrowser: adapter.requiresBrowser === true,
     limits: adapter.limits,
     credentialFields: adapter.credentialFields ?? [],
   }))
@@ -41,6 +43,7 @@ export function createSourceHub({
   config,
   readCredentials,
   sourceSettings = null,
+  browser = null,
   logger = null,
   fetchImpl = undefined,
   sleep = undefined,
@@ -108,6 +111,7 @@ export function createSourceHub({
     const credentials = await credentialPayload()
     const results = await adapter.search(normalised, {
       http,
+      browser,
       limits: adapter.limits,
       cacheTtlMs,
       credentials: credentialsFor(adapter, credentials),
@@ -131,9 +135,11 @@ export function createSourceHub({
 
   return {
     http,
+    browser,
     catalogue: () => catalogue(),
     enabledIds: () => [...enabledSet()],
     isEnabled: (id) => enabledSet().has(id),
+    browserStatus: () => (browser?.status ? browser.status() : null),
     search,
     probe,
   }

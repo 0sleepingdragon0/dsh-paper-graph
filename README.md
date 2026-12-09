@@ -64,7 +64,7 @@ git clone https://github.com/0sleepingdragon0/dsh-paper-graph.git
 
 ## 版本与更新
 
-当前版本 **0.1.0**（见 [CHANGELOG](packages/dsh-paper-graph/CHANGELOG.md)）。面板右上角显示正在运行的版本号，点「设置 → 关于与更新」可以：
+当前版本见 [CHANGELOG](packages/dsh-paper-graph/CHANGELOG.md) 顶部（面板右上角显示正在运行的版本号）。点「设置 → 关于与更新」可以：
 
 - 检查 npm、GitHub Release、dsh-market 三个通道的最新版（三源取最大，只读公开接口；npm 上还没发布的那一版会被自动跳过，不算错误）；
 - 装了 dsh-market 时一键更新（交给它公开的 update API，返回操作 id），没装时给一条可复制的安装命令；
@@ -122,7 +122,7 @@ git clone https://github.com/0sleepingdragon0/dsh-paper-graph.git
 ## 数据与隐私
 
 - 数据存在 `%DSH_HOME%\storages\paper_graph\`（默认 `C:\Users\<你>\.dsh\storages\paper_graph`），一条记录一个 JSON 文件。
-- 默认只读本地 PDF：**不上传 PDF 本身**；只有你在面板里主动「检索站点」时才联网（arXiv / OpenAlex / Crossref 的公开接口）。
+- 默认只读本地 PDF：**不上传 PDF 本身**；只有你在面板里主动「检索站点」时才联网（arXiv / OpenAlex / Crossref 的公开接口；PubScholar 则交给本机临时开的无头浏览器，不登录）。
 - **论文正文文本会发给你配置的模型**（host 通道＝你登录的账号；`api` 模式＝你填的接口）。
 - 扫描件（无文本层）会被标成 `no-text-layer` 跳过，不做 OCR。
 - `papergraph_reset` 只清图谱记录，不动你的 PDF。

@@ -7,6 +7,7 @@ import { buildPanelPayload } from './src/panel-data.js'
 import { createSettings, jsonError } from './src/settings.js'
 import { createSourceSettings } from './src/source-settings.js'
 import { createSourceHub } from './src/sources/index.js'
+import { createBrowserBridge } from './src/browser.js'
 import { SourceError, SOURCE_ERRORS } from './src/sources/http.js'
 import { createImporter } from './src/import.js'
 import { createIntake } from './src/intake.js'
@@ -233,11 +234,21 @@ function applyHost(ctx, config) {
   // One settings facade for every route: the panel's directory list and the
   // intake route must observe the same effective value right after a save.
   const settings = createSettings({ ctx, config })
-  const sourceSettings = createSourceSettings({ ctx, config })
+  // PubScholar's search is behind a browser check, so one headless tab is kept
+  // around as a signing proxy. It is lazy: nothing spawns until a search asks.
+  const browser = createBrowserBridge({
+    executablePath: config.sources?.browserPath ?? '',
+    headless: config.sources?.browserHeadless !== false,
+    idleMs: Number.isFinite(config.sources?.browserIdleMs) ? config.sources.browserIdleMs : 180000,
+    logger: ctx.logger,
+  })
+  ctx.effect(() => () => browser.stop('dispose'))
+  const sourceSettings = createSourceSettings({ ctx, config, browser })
   const hub = createSourceHub({
     config,
     sourceSettings,
     readCredentials: () => sourceSettings.hubCredentials(),
+    browser,
     logger: ctx.logger,
   })
   const intake = createIntake({ ctx, config, runtime, settings, logger: ctx.logger, indexCorpus })
@@ -530,7 +541,8 @@ function registerSourceRoutes(ctx, sourceSettings, hub, importer) {
       fetch: async (request) => {
         try {
           if (request.method === 'GET') {
-            return Response.json(await sourceSettings.read(), { headers: { 'cache-control': 'no-store' } })
+            const payload = await sourceSettings.read()
+            return Response.json({ ...payload, browser: hub.browserStatus?.() ?? null }, { headers: { 'cache-control': 'no-store' } })
           }
           if (request.method !== 'POST') {
             return Response.json({ error: `不支持的方法 ${request.method}` }, { status: 405 })

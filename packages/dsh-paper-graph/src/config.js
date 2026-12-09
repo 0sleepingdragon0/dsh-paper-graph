@@ -21,12 +21,17 @@ export const DEFAULTS = {
     defaultPath: '',
   },
   sources: {
-    enabled: ['arxiv', 'openalex', 'crossref'],
+    enabled: ['arxiv', 'openalex', 'crossref', 'pubscholar'],
     mailto: '',
     searchLimit: 20,
     searchLimitMax: 50,
     dailyImportLimit: 50,
     cacheTtlMs: 300000,
+    // PubScholar's search needs a local browser tab (anti-bot gate); these three
+    // knobs are the whole tuning surface for it.
+    browserPath: '',
+    browserHeadless: true,
+    browserIdleMs: 180000,
   },
 }
 

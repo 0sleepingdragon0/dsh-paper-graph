@@ -12,6 +12,8 @@ import { parseArxivFeed } from '../src/sources/arxiv.js'
 import { mapWork, rebuildAbstract, pickPdf } from '../src/sources/openalex.js'
 import { mapItem } from '../src/sources/crossref.js'
 import { mapPaper } from '../src/sources/semanticscholar.js'
+import { toResult, cleanText } from '../src/sources/pubscholar.js'
+import { makeSignature, makeNonce, findBrowserExecutable, pickPdfUrl } from '../src/browser.js'
 import { createSourceHub } from '../src/sources/index.js'
 import { SourceError, SOURCE_ERRORS } from '../src/sources/http.js'
 import { createSourceSettings } from '../src/source-settings.js'
@@ -285,15 +287,20 @@ function fakeCtx({ record = null, configEdits = [] } = {}) {
   return ctx
 }
 
-await awaitCheck('读取站点目录：四个站点、默认开关、密钥掩码', async () => {
+await awaitCheck('读取站点目录：五个站点、默认开关、密钥掩码', async () => {
   const ctx = fakeCtx({
     record: { kind: 'grant', payload: { mailto: 'dev@example.com', secrets: { 'semanticscholar.apiKey': 'sk-s2-abcdefgh1234' } } },
   })
   const settings = createSourceSettings({ ctx, config: { sources: { enabled: ['arxiv', 'openalex'] } } })
   const read = await settings.read()
-  assert.equal(read.sites.length, 4)
+  assert.equal(read.sites.length, 5)
   assert.equal(read.sites.find((site) => site.id === 'arxiv').enabled, true)
   assert.equal(read.sites.find((site) => site.id === 'semanticscholar').enabled, false)
+  const pub = read.sites.find((site) => site.id === 'pubscholar')
+  assert.equal(pub.requiresBrowser, true)
+  assert.equal(pub.providesPdf, true)
+  assert.equal(pub.credentials.length, 0)
+  assert.deepEqual(read.browserSettings, { path: '', headless: true, idleMs: 180000 })
   assert.equal(read.mailto, 'dev@example.com')
   const field = read.sites.find((site) => site.id === 'semanticscholar').credentials[0]
   assert.equal(field.configured, true)
@@ -475,6 +482,63 @@ await awaitCheck('每日导入额度生效', async () => {
   assert.equal(result.queued, 1)
   assert.equal(result.failed, 2)
   assert.match(result.results[1].error, /额度已用完/)
+})
+
+console.log('\n== PubScholar（浏览器桥） ==')
+check('签名：sha1(排序后 salt+timestamp+nonce)', () => {
+  const signature = makeSignature('1700000000000', 'AB12CD')
+  assert.match(signature, /^[0-9a-f]{40}$/)
+  assert.equal(signature, makeSignature('1700000000000', 'AB12CD'))
+  assert.notEqual(signature, makeSignature('1700000000001', 'AB12CD'))
+})
+
+check('nonce 是六位大写十六进制', () => {
+  assert.match(makeNonce(), /^[0-9A-F]{6}$/)
+})
+
+check('标题与摘要去掉高亮标签与实体', () => {
+  assert.equal(cleanText('<span class="highlight">图神经</span>网络&amp;故障'), '图神经网络&故障')
+  assert.equal(cleanText(undefined), '')
+})
+
+check('只有可下载的链接才算全文', () => {
+  assert.equal(pickPdfUrl({ local_links: ['https://file.scholarin.cn/preview2/abc'] }), 'https://file.scholarin.cn/preview2/abc')
+  assert.equal(pickPdfUrl({ local_links: [{ url: 'https://example.com/paper.pdf' }] }), 'https://example.com/paper.pdf')
+  assert.equal(pickPdfUrl({ local_links: ['https://pubscholar.cn/#/detail?id=x'] }), null)
+  assert.equal(pickPdfUrl({}), null)
+})
+
+check('结果映射：作者去重、年份收敛、官方链接进 pageUrl', () => {
+  const item = {
+    id: '6fa598846ccbe98a0812df526c469bc9',
+    title: '<span class="highlight">Transformer</span> 故障诊断',
+    authors: ['张三', '张三', { name: '李四' }],
+    year: '2023',
+    source: '中国电机工程学报',
+    doi: '10.13334/j.0258-8013.pcsee.2023.01.001',
+    abstracts: '<span class="highlight">摘要</span>内容',
+    local_links: ['https://file.scholarin.cn/preview2/aa/bb.pdf'],
+    links: [{ url: 'https://www.pcsee.org/CN/10.13334/j.0258-8013.pcsee.2023.01.001' }],
+  }
+  const mapped = toResult(item, 3)
+  assert.equal(mapped.sourceKey, '6fa598846ccbe98a0812df526c469bc9')
+  assert.equal(mapped.title, 'Transformer 故障诊断')
+  assert.deepEqual(mapped.authors, ['张三', '李四'])
+  assert.equal(mapped.year, 2023)
+  assert.equal(mapped.venue, '中国电机工程学报')
+  assert.equal(mapped.doi, '10.13334/j.0258-8013.pcsee.2023.01.001')
+  assert.equal(mapped.abstract, '摘要内容')
+  assert.equal(mapped.pdfUrl, 'https://file.scholarin.cn/preview2/aa/bb.pdf')
+  assert.equal(mapped.pageUrl, 'https://www.pcsee.org/CN/10.13334/j.0258-8013.pcsee.2023.01.001')
+  assert.equal(mapped.rank, 3)
+})
+
+check('没有标题的记录被丢弃', () => {
+  assert.equal(toResult({ id: 'x' }), null)
+})
+
+check('浏览器探测：显式路径不存在时返回 null', () => {
+  assert.equal(findBrowserExecutable('C:/definitely/not/here.exe'), null)
 })
 
 console.log('')

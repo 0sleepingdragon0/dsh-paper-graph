@@ -29,12 +29,14 @@ packages/dsh-paper-graph/
     version.js             版本发现（npm / GitHub / dsh-market）与更新交接
     source-settings.js     站点开关/密钥/上限（凭据记录 + 插件配置）
     import.js              站点检索结果 → 下载 PDF 或写 metadata-only 记录
+    browser.js             本机无头浏览器通道（CDP，PubScholar 用）
     sources/               站点适配器
       http.js              串行队列、限流、缓存、重试、错误码
       arxiv.js             arXiv Atom 接口（有全文）
       openalex.js          OpenAlex works（含 OA 全文链接）
       crossref.js          Crossref works（多为元数据）
       semanticscholar.js   Semantic Scholar（默认关闭，可选 key）
+      pubscholar.js        PubScholar（走 browser.js 的签名通道，中文期刊全文）
       index.js             适配器注册表与 hub
     render/html.js         星系图 HTML 模板
   client-src/              面板源码，由 build-client.mjs 拼成 client.js
@@ -128,6 +130,7 @@ packages/dsh-paper-graph/
 - **适配器**：每个站点一个对象 `{id, name, description, homepage, limits, providesPdf, credentialFields, search(query, helpers)}`，返回 `{results, total?}`，结果字段统一为 `{sourceKey, title, authors, year, venue, doi, arxivId, abstract, pdfUrl, pageUrl}`。加站点只需在 `src/sources/index.js` 的 `ADAPTERS` 里登记。
 - **礼貌调用**（`src/sources/http.js`）：按站点串行排队 + `minIntervalMs`（arXiv 3000、OpenAlex/Crossref 1000、S2 4000），相同 URL 5 分钟内命中缓存，`AbortController` 30s 超时；429 先按 `Retry-After`（缺省 3s）礼貌重试**一次**，再次 429 就报 `RATE_LIMITED`（arXiv 的突发限流通常几秒就消，硬退避反而更糟）；5xx 重试 2 次，4xx 直接抛。UA 带插件名与仓库地址，OpenAlex/Crossref 支持 `mailto` 进入礼貌池。
 - **PDF 链接的筛选**（`src/sources/openalex.js` 的 `pickPdf`）：`best_oa_location.pdf_url` 不一定是 PDF——NeurIPS 条目给的是 `…-Abstract.html`，`oa_url` 有时是 `doi.org` 重定向。这类链接会被过滤，宁可显示「无全文」也不浪费一次下载再报「不是 PDF」。
+- **本机浏览器通道**（`src/browser.js`，PubScholar 专用）：站点的检索接口要求页面自己生成的 `signature`（`sha1(salt + timestamp + nonce)`）和 `x-finger` 指纹，裸 HTTP 一律 403/A0500。适配器声明 `requiresBrowser: true` 后，hub 用 `edge.exe --headless=new --remote-debugging-port=0` 起一个临时标签页打开 `https://pubscholar.cn/`，通过 CDP 的 `Runtime.evaluate` 在页面里 `fetch` 同源接口，请求头由 `makeSignature()` 现算；主进程只和 CDP 的 WebSocket 说话（Node ≥22 自带 `WebSocket`，零依赖）。关键词按站点自己的 `strategy`（`TS=词 AND TS=词`，URL 编码）+ `user_id` 指纹提交；闲置 60s 关浏览器、进程退出兜底。找不到 Edge/Chrome 时抛 `UPSTREAM` 并在提示里给出安装建议。
 - **三个路由**：`GET/POST /api/paper-graph/sources`（站点状态与设置，GET 与 POST 合并成一条 route——一条 path 只能注册一次）、`GET /api/paper-graph/search`、`POST /api/paper-graph/import`。错误经 `sourceErrorResponse` 映射：`BAD_QUERY`/`NOT_ENABLED` → 400、`RATE_LIMITED` → 429、`NO_PDF` → 422、其它 → 502，响应体带 `code`。
 - **导入的两条结局**（`src/import.js`）：有 `pdfUrl` → 先查每日额度，再下载校验 `%PDF-` 与 50 MB，交给 `intake.add` 落盘并起索引任务（`queued`）；没有 `pdfUrl` → 写 `status: 'metadata-only'` 记录（带 `sourceId`、`pageUrl`），**不调模型**，`concepts` 保留旧值。已在图里的（`indexed`/`parsed`/`extracted`）按 `paperIdFor` 判重后跳过。
 - **身份与去重**：`paperId` 由 DOI / arXiv id 重算，浏览器传来的 `paperId` 一律不信任；两者都没有时用 `sha1('src:<sourceId>:<sourceKey>')` 兜底，保证同一站点结果反复导入落到同一节点。
