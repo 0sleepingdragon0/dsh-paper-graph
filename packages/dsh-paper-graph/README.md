@@ -116,7 +116,7 @@ PubScholar 的检索接口要求页面自己生成的签名和指纹，直接发
 标题栏的「设置」或右栏第三个标签打开设置栏，目前有：
 
 - **API 导入**：接入任意 OpenAI 兼容接口。选「自定义接口」→ 填地址、模型名、API Key → 保存。密钥写进 DSH 凭据记录 `dsh-paper-graph/llm`（页面只显示 `sk-***abcd` 掩码），地址与模型同时写入插件配置，重启后仍生效；「清除密钥」只删密钥、保留地址。
-- **论文目录**：一行一个目录，决定「新增论文」与「检索站点」能把文件放进哪里，也是不带 `path` 调用 `papergraph_index` 时扫描的目录。
+- **论文目录**：一行一个目录，决定「新增论文」与「检索站点」能把文件放进哪里，也是不带 `path` 调用 `papergraph_index` 时扫描的目录。目录还不存在时，导入会自动创建；建不出来（无权限等）会在导入结果里写明原因。
 - **站点接入**：五个站点的开关、各自的密钥（如 Semantic Scholar 的 API key）、联系邮箱（OpenAlex / Crossref 的礼貌池）、每次检索条数与每日导入上限。开关与上限立刻生效，不用重启。
 - **关于与更新**：当前版本、最新版本、更新通道、上次检查时间；「检查更新」会同时问 npm、GitHub Release 与 dsh-market，三源取最大；装了 dsh-market 时「立即更新」交给它的公开 update API，没装时显示一条可复制的安装命令。
 - 更多设置（导出默认值、存储后端、预设可见性等）留了位置，后续加。
@@ -141,6 +141,7 @@ node scripts/test-pipeline.mjs   # 桩模型跑通索引→查询→路径→导
 node scripts/test-offline.mjs    # 无模型/断网时的降级路径
 node scripts/test-roles.mjs      # 双实例角色：host 提供服务、tools 注册 6 个工具
 node scripts/test-sources.mjs    # 站点适配器：Atom/JSON 解析、限流、缓存、设置、导入
+node scripts/test-import-dirs.mjs   # 导入时论文目录不存在：自动创建 / 无法创建时的明确报错
 node scripts/test-sources-live.mjs  # 真实联网抽三家站点各一次（离线/限流时自动跳过）
 node scripts/check-queries.mjs   # 对已有图跑 12 条模糊查询（需先建过图）
 ```

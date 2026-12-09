@@ -11,6 +11,8 @@
  * Nothing here talks to the browser: the route hands over the selected items and
  * gets back one status per item, plus job ids for whatever is now indexing.
  */
+import { mkdir } from 'node:fs/promises'
+
 import { sha1Hex, paperIdFor, normalizeDoi, normalizeArxiv } from './ids.js'
 import { safePdfName } from './intake.js'
 import { SourceError, SOURCE_ERRORS } from './sources/http.js'
@@ -140,7 +142,20 @@ export function createImporter({ ctx, config, runtime, settings, intake, hub, lo
     const store = await runtime.store()
     const snapshot = await store.snapshot()
     const existingById = new Map((snapshot.papers ?? []).map((paper) => [paper.id, paper]))
-    const directories = settings.indexPaths()
+    const configured = settings.indexPaths()
+    const directories = []
+    const directoryErrors = []
+    for (const entry of configured) {
+      try {
+        // A configured directory may not exist yet (first run, a fresh drive,
+        // a path the user typed ahead of time): create it here so a real
+        // download does not die later with a bare ENOENT from writeFile.
+        await mkdir(entry, { recursive: true })
+        directories.push(entry)
+      } catch (error) {
+        directoryErrors.push(`论文目录不存在且无法创建：${entry}（${String(error?.message ?? error)}）`)
+      }
+    }
 
     const results = []
     let queued = 0
@@ -181,7 +196,10 @@ export function createImporter({ ctx, config, runtime, settings, intake, hub, lo
           sourceKey: item.sourceKey,
           title: item.title,
           status: 'failed',
-          error: '还没有配置论文目录：先到「设置 → 论文目录」填一个目录',
+          error:
+            configured.length === 0
+              ? '还没有配置论文目录：先到「设置 → 论文目录」填一个目录'
+              : (directoryErrors[0] ?? '论文目录不可用：检查「设置 → 论文目录」'),
         })
         continue
       }

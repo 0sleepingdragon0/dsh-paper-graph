@@ -534,10 +534,10 @@ function SourceSearchDialog({ t, onClose, onImported, onOpenSettings }) {
       })
       const payload = await response.json().catch(() => ({}))
       if (!response.ok || payload?.error) throw new Error(payload?.error ?? `HTTP ${response.status}`)
-      const result = payload.results?.[0] ?? { status: 'failed', reason: '空响应' }
+      const result = payload.results?.[0] ?? { status: 'failed', error: '空响应' }
       setItemReports((current) => ({
         ...current,
-        [key]: { status: result.status, reason: result.reason ?? null, jobId: result.job?.id ?? null },
+        [key]: { status: result.status, reason: result.error ?? result.reason ?? null, note: result.note ?? null, jobId: result.job?.id ?? null },
       }))
       if (result.status === 'queued' && result.job?.id) {
         setJobs((current) => [...current, result.job])
@@ -637,7 +637,12 @@ function SourceSearchDialog({ t, onClose, onImported, onOpenSettings }) {
                       : job?.state === 'failed'
                         ? `${t('source.state.failed')}${job.error ? `：${job.error}` : ''}`
                         : t('source.state.queued')
-                } else reportLine = `${t(`source.state.${report.status}`)}${report.reason ? `：${report.reason}` : ''}`
+                } else {
+                  // The import route reports a failure reason as `error` and an
+                  // explanatory note (e.g. "只收录元数据") as `note`.
+                  const detail = report.reason ?? report.note ?? null
+                  reportLine = `${t(`source.state.${report.status}`)}${detail ? `：${detail}` : ''}`
+                }
               }
               const canDownload = pdf?.state === 'yes' && Boolean(pdf.pdfUrl)
               return h(
@@ -863,7 +868,7 @@ function ImportReport({ t, report, jobs }) {
       h(
         'div',
         { key: row.sourceKey, style: sourceMutedStyle },
-        `${row.title} — ${t(`source.state.${row.state}`) ?? row.state}${row.jobError ? ` (${row.jobError})` : ''}`,
+        `${row.title} — ${t(`source.state.${row.state}`) ?? row.state}${row.jobError ? ` (${row.jobError})` : row.note ? ` — ${row.note}` : ''}`,
       ),
     ),
   )
