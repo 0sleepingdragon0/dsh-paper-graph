@@ -1893,6 +1893,10 @@ function PaperGraphPanel(props) {
   const [pathTo, setPathTo] = React.useState(null)
   const [path, setPath] = React.useState(null)
   const [exportSignal, setExportSignal] = React.useState(0)
+  /** Sphere (WebGL planet) is the default; the planar canvas stays one click away. */
+  const [viewMode, setViewMode] = React.useState('sphere')
+  const [autoRotate, setAutoRotate] = React.useState(true)
+  const [viewNotice, setViewNotice] = React.useState(null)
   /** An imported graph replaces the live payload for display only; it never writes to the store. */
   const [imported, setImported] = React.useState(null)
   const [importOpen, setImportOpen] = React.useState(false)
@@ -2034,6 +2038,14 @@ function PaperGraphPanel(props) {
 
   const positions = React.useMemo(() => (nodes.length ? computeLayout(nodes, allEdges) : new Map()), [nodes, allEdges])
 
+  // Sphere positions are seeded deterministically from the whole graph (not the
+  // filtered subset), so toggling filters never reshuffles the globe. Layout is
+  // skipped while the planar view is showing.
+  const spherePositions = React.useMemo(
+    () => (viewMode === 'sphere' && nodes.length ? computeSphereLayout(nodes, allEdges) : new Map()),
+    [viewMode, nodes, allEdges],
+  )
+
   const edges = React.useMemo(
     () => allEdges.filter((edge) => filters.edgeTypes[edge.type] !== false),
     [allEdges, filters.edgeTypes],
@@ -2108,6 +2120,18 @@ function PaperGraphPanel(props) {
     if (!id) return
     const node = findNode(id)
     if (node) setTab(node.kind === 'paper' ? 'papers' : 'concepts')
+  }
+
+  const switchView = (mode) => {
+    setViewMode(mode === 'planar' ? 'planar' : 'sphere')
+    setExportSignal(0)
+    setViewNotice(null)
+  }
+
+  const fallbackToPlanar = () => {
+    setViewMode('planar')
+    setExportSignal(0)
+    setViewNotice(t('view.webglFallback'))
   }
 
   return h(
@@ -2378,19 +2402,108 @@ function PaperGraphPanel(props) {
               h(
                 'div',
                 { style: { position: 'relative', display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0 } },
-                h(GraphCanvas, {
-                  nodes: visibleNodes,
-                  edges: edges.filter((edge) => visibleIdSet.has(edge.source) && visibleIdSet.has(edge.target)),
-                  positions,
-                  selectedId,
-                  pathIds: path?.ids ?? null,
-                  neighbors: neighborIds ? [...neighborIds] : null,
-                  visibleIds: visibleIdSet,
-                  onSelect,
-                  onOpen: onSelect,
-                  t,
-                  exportSignal,
-                }),
+                viewMode === 'sphere'
+                  ? h(SphereCanvas, {
+                      nodes: visibleNodes,
+                      edges,
+                      positions: spherePositions,
+                      selectedId,
+                      pathIds: path?.ids ?? null,
+                      neighbors: neighborIds ? [...neighborIds] : null,
+                      visibleIds: visibleIdSet,
+                      onSelect,
+                      onOpen: onSelect,
+                      t,
+                      exportSignal,
+                      autoRotate,
+                      onUnsupported: fallbackToPlanar,
+                    })
+                  : h(GraphCanvas, {
+                      nodes: visibleNodes,
+                      edges: edges.filter((edge) => visibleIdSet.has(edge.source) && visibleIdSet.has(edge.target)),
+                      positions,
+                      selectedId,
+                      pathIds: path?.ids ?? null,
+                      neighbors: neighborIds ? [...neighborIds] : null,
+                      visibleIds: visibleIdSet,
+                      onSelect,
+                      onOpen: onSelect,
+                      t,
+                      exportSignal,
+                    }),
+                h(
+                  'div',
+                  {
+                    style: {
+                      position: 'absolute',
+                      top: 10,
+                      left: 12,
+                      zIndex: 5,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                    },
+                  },
+                  h(
+                    'div',
+                    {
+                      role: 'group',
+                      'aria-label': t('view.switch'),
+                      style: {
+                        display: 'inline-flex',
+                        borderRadius: 8,
+                        border: '1px solid var(--dsw-alias-border-l2)',
+                        overflow: 'hidden',
+                        background: 'var(--dsw-alias-bg-layer-1)',
+                      },
+                    },
+                    ['sphere', 'planar'].map((mode) => {
+                      const active = viewMode === mode
+                      const isSphere = mode === 'sphere'
+                      return h(
+                        'button',
+                        {
+                          key: mode,
+                          type: 'button',
+                          'aria-pressed': active,
+                          title: t(isSphere ? 'view.sphereTitle' : 'view.planarTitle'),
+                          onClick: () => switchView(mode),
+                          style: {
+                            padding: '4px 10px',
+                            fontSize: 11,
+                            lineHeight: 1.25,
+                            border: 0,
+                            cursor: 'pointer',
+                            background: 'transparent',
+                            color: active ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-tertiary)',
+                            fontWeight: active ? 600 : 400,
+                            boxShadow: active ? 'inset 0 0 0 1px var(--dsw-alias-brand-primary)' : 'none',
+                            borderRadius: 7,
+                          },
+                        },
+                        t(isSphere ? 'view.sphere' : 'view.planar'),
+                      )
+                    }),
+                  ),
+                  viewMode === 'sphere'
+                    ? h(
+                        IconButton,
+                        {
+                          onClick: () => setAutoRotate((value) => !value),
+                          active: autoRotate,
+                          title: autoRotate ? t('view.pauseSpin') : t('view.resumeSpin'),
+                        },
+                        autoRotate ? t('view.pauseSpin') : t('view.resumeSpin'),
+                      )
+                    : null,
+                  viewNotice
+                    ? h(
+                        'span',
+                        { style: { fontSize: 11, color: 'var(--dsw-alias-state-warn-primary)' } },
+                        viewNotice,
+                      )
+                    : null,
+                ),
                 rails.list
                   ? null
                   : h(RailHandle, {

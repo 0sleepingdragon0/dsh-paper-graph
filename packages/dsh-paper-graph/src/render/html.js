@@ -8,6 +8,7 @@
  */
 
 import { readFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 
 /** vendored cytoscape 发行版（MIT）在插件内的绝对路径。 */
 export const CYTOSCAPE_ASSET_PATH = new URL('../../assets/cytoscape.min.js', import.meta.url)
@@ -23,6 +24,29 @@ export async function loadCytoscapeSource() {
     cytoscapeSourceCache = await readFile(CYTOSCAPE_ASSET_PATH, 'utf8')
   }
   return cytoscapeSourceCache
+}
+
+/** vendored three.js bundle（MIT）与 3D 球面视图引擎的源码，同样内联进离线 HTML。 */
+export const THREE_ASSET_PATH = new URL('../../assets/three.bundle.min.js', import.meta.url)
+export const SPHERE_ENGINE_PATH = new URL('./sphere-engine.source.txt', import.meta.url)
+
+let threeSourceCache = null
+let sphereEngineSourceCache = null
+
+/**
+ * renderHtml 保持同步，所以 3D 资源按需用 sync fs 读取并缓存；调用方也可以显式
+ * 传入 threeSource / sphereEngineSource 覆盖（例如测试里替换成小段桩代码）。
+ * @returns {string}
+ */
+export function loadThreeSource() {
+  if (threeSourceCache === null) threeSourceCache = readFileSync(THREE_ASSET_PATH, 'utf8')
+  return threeSourceCache
+}
+
+/** @returns {string} */
+export function loadSphereEngineSource() {
+  if (sphereEngineSourceCache === null) sphereEngineSourceCache = readFileSync(SPHERE_ENGINE_PATH, 'utf8')
+  return sphereEngineSourceCache
 }
 
 /**
@@ -211,6 +235,13 @@ const PAGE_CSS = `
   /* 画布区 */
   #stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
   #cy { position: absolute; inset: 0; }
+  #sphere { position: absolute; inset: 0; }
+  #sphereHint {
+    position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 4;
+    font-size: 11px; color: var(--dim); background: var(--glass); border: 1px solid var(--border);
+    border-radius: 999px; padding: 4px 12px; pointer-events: none; white-space: nowrap;
+    max-width: calc(100vw - 24px); overflow: hidden; text-overflow: ellipsis;
+  }
 
   #legend {
     position: absolute; left: 12px; bottom: 12px; z-index: 4;
@@ -458,6 +489,13 @@ const CLIENT_APP = `
   var cy = null;
   var focusId = null;
   var panelOpen = false;
+  // 3D 球面星球视图（默认）与平面视图的状态。
+  var viewMode = 'sphere';
+  var sphereView = null;
+  var sphereSpin = true;
+  var spherePositions = null;
+  var sphereNodes = [];
+  var sphereEdges = [];
 
   /* ---------------- cytoscape 数据与样式 ---------------- */
 
@@ -699,6 +737,7 @@ const CLIENT_APP = `
       visibleEdges.removeStyle('display');
     });
     setText('visibleNote', '可见 ' + visibleNodes.length + ' / ' + NODES.length + ' 节点 · ' + visibleEdges.length + ' / ' + usableEdges.length + ' 边');
+    sphereSyncGraph(visibleNodes);
   }
 
   function paintStats() {
@@ -932,6 +971,7 @@ const CLIENT_APP = `
     if (!cy || !node) return;
     cy.elements().unselect();
     node.select();
+    sphereSyncHighlight();
   }
 
   function jumpTo(id) {
@@ -960,6 +1000,7 @@ const CLIENT_APP = `
       badge.hidden = false;
       badge.textContent = '焦点模式：「' + String(node.data('label')) + '」2 跳邻域 · 按 Esc 退出';
     }
+    sphereSyncHighlight();
   }
 
   function exitFocus() {
@@ -969,6 +1010,7 @@ const CLIENT_APP = `
     cy.elements().removeClass('focus-root');
     var badge = byId('focusBadge');
     if (badge) badge.hidden = true;
+    sphereSyncHighlight();
   }
 
   function scoreMatch(text, query) {
@@ -1044,9 +1086,13 @@ const CLIENT_APP = `
       try { localStorage.setItem(STORAGE_KEY, theme); } catch (err) { /* 隐私模式忽略 */ }
     }
     if (cy) cy.style().fromJson(buildStyle()).update();
+    if (sphereView) sphereView.setPalette(spherePalette());
   }
 
   function exportPng() {
+    if (viewMode === 'sphere' && sphereView) {
+      if (sphereView.exportPng('论文概念星系图.png')) return;
+    }
     if (!cy) return;
     var p = palette();
     var uri = cy.png({ full: true, scale: 2, bg: p.bg, maxWidth: 12000, maxHeight: 12000 });
@@ -1057,6 +1103,128 @@ const CLIENT_APP = `
     doc.body.appendChild(link);
     link.click();
     doc.body.removeChild(link);
+  }
+
+  /* ---------------- 3D 球面星球视图 ---------------- */
+
+  function spherePalette() {
+    var p = palette();
+    var colors = {};
+    EDGE_TYPES.forEach(function (type) { colors[type.type] = type.color; });
+    return { background: p.bg, paper: p.accent, concept: p.concept, label: p.text, edge: p.dim, colors: colors };
+  }
+
+  function ensureSphereLayout() {
+    if (spherePositions) return;
+    sphereNodes = NODES.map(function (node) {
+      var isPaper = node.kind === 'paper';
+      return {
+        id: String(node.id),
+        label: String(node.label || node.id),
+        kind: isPaper ? 'paper' : 'concept',
+        year: isPaper ? paperYearOf(node) : null,
+        degree: degreeOf(node)
+      };
+    });
+    sphereEdges = usableEdges.map(function (edge) {
+      return { source: String(edge.source), target: String(edge.target), type: edge.type || 'related' };
+    });
+    spherePositions = computeSphereLayout(sphereNodes, sphereEdges);
+  }
+
+  function sphereSyncGraph(visibleNodes) {
+    if (!sphereView) return;
+    ensureSphereLayout();
+    var ids = [];
+    visibleNodes.forEach(function (node) { ids.push(node.id()); });
+    sphereView.setGraph({ nodes: sphereNodes, edges: sphereEdges, positions: spherePositions, visibleIds: ids });
+    sphereSyncHighlight();
+  }
+
+  function sphereSyncHighlight() {
+    if (!sphereView || !cy) return;
+    var selectedId = null;
+    var selected = cy.$(':selected');
+    if (selected && selected.length) selectedId = String(selected[0].id());
+    var neighbors = null;
+    if (focusId) {
+      neighbors = [];
+      cy.nodes().forEach(function (node) { if (!node.hasClass('dim')) neighbors.push(node.id()); });
+    }
+    sphereView.setHighlight({ selectedId: selectedId, pathIds: null, neighbors: neighbors });
+  }
+
+  function onSphereSelect(id) {
+    if (!cy) return;
+    if (!id) { cy.elements().unselect(); closePanel(); sphereSyncHighlight(); return; }
+    var node = cy.getElementById(String(id));
+    if (!node || node.empty()) return;
+    selectNode(node);
+    openPanel(node);
+  }
+
+  function onSphereOpen(id) {
+    if (!cy || !id) return;
+    var node = cy.getElementById(String(id));
+    if (node && !node.empty()) enterFocus(node);
+  }
+
+  function initSphereView() {
+    if (sphereView) return true;
+    var host = byId('sphere');
+    if (!host || typeof createSphereView !== 'function') return false;
+    try { sphereView = createSphereView(host, { onSelect: onSphereSelect, onOpen: onSphereOpen }); } catch (err) { sphereView = null; }
+    if (!sphereView) return false;
+    ensureSphereLayout();
+    sphereView.setPalette(spherePalette());
+    sphereView.setAutoRotate(sphereSpin);
+    applyFilters();
+    return true;
+  }
+
+  function updateSpinButton() {
+    var button = byId('btnSpin');
+    if (!button) return;
+    button.textContent = sphereSpin ? '暂停自转' : '继续自转';
+    button.title = sphereSpin ? '暂停球体自转（悬停或选中节点时也会停转）' : '恢复球体缓慢自转';
+    button.setAttribute('aria-pressed', sphereSpin ? 'true' : 'false');
+    button.hidden = viewMode !== 'sphere';
+  }
+
+  function setViewMode(next) {
+    if (next === 'sphere' && !sphereView) next = 'planar';
+    viewMode = next === 'sphere' ? 'sphere' : 'planar';
+
+    var cyHost = byId('cy');
+    if (cyHost) cyHost.style.display = viewMode === 'planar' ? '' : 'none';
+    var sphereHost = byId('sphere');
+    if (sphereHost) sphereHost.style.display = viewMode === 'sphere' ? '' : 'none';
+    var hint = byId('sphereHint');
+    if (hint) hint.hidden = viewMode !== 'sphere';
+
+    var tabs = doc.querySelectorAll('#viewSwitch [data-view]');
+    Array.prototype.forEach.call(tabs, function (button) {
+      var active = button.getAttribute('data-view') === viewMode;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+
+    var layoutSelect = byId('layoutSelect');
+    var relayout = byId('btnRelayout');
+    if (layoutSelect) layoutSelect.hidden = viewMode === 'sphere';
+    if (relayout) relayout.hidden = viewMode === 'sphere';
+    var layoutHint = byId('layoutHint');
+    if (layoutHint) layoutHint.hidden = viewMode === 'sphere' || elementsTotal <= COSE_MAX_ELEMENTS;
+
+    var fitButton = byId('btnFit');
+    if (fitButton) {
+      fitButton.textContent = viewMode === 'sphere' ? '重置视角' : '适应视图';
+      fitButton.title = viewMode === 'sphere' ? '把球面星球转回初始视角' : '缩放并居中，显示全部节点';
+    }
+    updateSpinButton();
+    if (sphereView) sphereView.setAutoRotate(viewMode === 'sphere' ? sphereSpin : false);
+    if (viewMode === 'planar' && cy) cy.resize();
+    if (viewMode === 'sphere' && sphereView) sphereSyncHighlight();
   }
 
   /* ---------------- 事件与初始化 ---------------- */
@@ -1115,10 +1283,26 @@ const CLIENT_APP = `
     }
     var fitButton = byId('btnFit');
     if (fitButton) {
-      fitButton.addEventListener('click', function () { if (cy) cy.animate({ fit: { padding: 44 }, duration: 260 }); });
+      fitButton.addEventListener('click', function () {
+        if (viewMode === 'sphere' && sphereView) sphereView.resetView();
+        else if (cy) cy.animate({ fit: { padding: 44 }, duration: 260 });
+      });
     }
     var pngButton = byId('btnPng');
     if (pngButton) pngButton.addEventListener('click', exportPng);
+
+    var viewButtons = doc.querySelectorAll('#viewSwitch [data-view]');
+    Array.prototype.forEach.call(viewButtons, function (button) {
+      button.addEventListener('click', function () { setViewMode(button.getAttribute('data-view')); });
+    });
+    var spinButton = byId('btnSpin');
+    if (spinButton) {
+      spinButton.addEventListener('click', function () {
+        sphereSpin = !sphereSpin;
+        if (sphereView) sphereView.setAutoRotate(viewMode === 'sphere' && sphereSpin);
+        updateSpinButton();
+      });
+    }
 
     var layoutSelect = byId('layoutSelect');
     var relayoutButton = byId('btnRelayout');
@@ -1226,6 +1410,14 @@ const CLIENT_APP = `
     }
     var container = byId('cy');
     if (container) container.style.display = 'none';
+    var sphereBox = byId('sphere');
+    if (sphereBox) sphereBox.style.display = 'none';
+    var hint = byId('sphereHint');
+    if (hint) hint.hidden = true;
+    var viewSwitch = byId('viewSwitch');
+    if (viewSwitch) viewSwitch.style.display = 'none';
+    var spinButton = byId('btnSpin');
+    if (spinButton) spinButton.hidden = true;
   }
 
   function boot() {
@@ -1257,6 +1449,9 @@ const CLIENT_APP = `
     var layoutSelect = byId('layoutSelect');
     if (layoutSelect) layoutSelect.value = initialLayout;
     runLayout(initialLayout, false);
+    // 默认进入 3D 球面星球视图；WebGL 不可用时留在平面视图。
+    if (initSphereView()) setViewMode('sphere');
+    else setViewMode('planar');
   }
 
   applyTheme(theme, false);
@@ -1314,9 +1509,11 @@ function renderLegendEdgeRows(extraTypes) {
  * @param {object} input.details
  * @param {object} input.meta
  * @param {string} input.cytoscapeSource loadCytoscapeSource() 的返回值
+ * @param {string} [input.threeSource] three.js 内联包，默认 loadThreeSource()
+ * @param {string} [input.sphereEngineSource] 3D 球面视图引擎，默认 loadSphereEngineSource()
  * @returns {string} 完整 HTML 文档
  */
-export function renderHtml({ nodes, edges, details, meta, cytoscapeSource }) {
+export function renderHtml({ nodes, edges, details, meta, cytoscapeSource, threeSource, sphereEngineSource }) {
   const nodeList = Array.isArray(nodes) ? nodes.filter((node) => node && node.id) : []
   const edgeList = Array.isArray(edges) ? edges.filter((edge) => edge && edge.source && edge.target) : []
   const detailMap = details && typeof details === 'object' ? details : {}
@@ -1326,6 +1523,12 @@ export function renderHtml({ nodes, edges, details, meta, cytoscapeSource }) {
   if (!source) {
     throw new TypeError('renderHtml 需要 cytoscapeSource（请先用 loadCytoscapeSource() 读取 vendored 库）')
   }
+
+  const threeLib = threeSource === undefined || threeSource === null ? loadThreeSource() : String(threeSource)
+  if (!threeLib) throw new TypeError('renderHtml 需要 threeSource（three.js 球面视图的内联包）')
+  const sphereEngine =
+    sphereEngineSource === undefined || sphereEngineSource === null ? loadSphereEngineSource() : String(sphereEngineSource)
+  if (!sphereEngine) throw new TypeError('renderHtml 需要 sphereEngineSource（球面视图引擎源码）')
 
   const paperNodes = nodeList.filter((node) => node.kind === 'paper')
   const conceptNodes = nodeList.filter((node) => node.kind !== 'paper')
@@ -1404,6 +1607,11 @@ export function renderHtml({ nodes, edges, details, meta, cytoscapeSource }) {
         <input id="search" type="search" placeholder="搜索论文或概念（回车定位）" title="按名称与别名模糊匹配，回车定位并高亮" autocomplete="off" spellcheck="false">
         <span id="searchHint" class="hint" role="status" aria-live="polite"></span>
       </div>
+      <div class="segmented" id="viewSwitch" role="group" aria-label="视图切换">
+        <button type="button" data-view="sphere" class="active" title="球面星球视图：节点铺在可旋转的球面上" aria-pressed="true">星球</button>
+        <button type="button" data-view="planar" title="平面力导向视图" aria-pressed="false">平面</button>
+      </div>
+      <button id="btnSpin" class="btn" type="button" title="暂停球体自转（悬停或选中节点时也会停转）" aria-pressed="true">暂停自转</button>
       <select id="layoutSelect" class="btn" title="选择布局算法">
         <option value="cose">力导向 cose</option>
         <option value="concentric">按度同心圆</option>
@@ -1456,6 +1664,8 @@ export function renderHtml({ nodes, edges, details, meta, cytoscapeSource }) {
 
   <div id="stage">
     <div id="cy" aria-label="论文与概念的关系图"></div>
+    <div id="sphere" aria-label="论文与概念的球面星球图"></div>
+    <div id="sphereHint" hidden>拖动旋转 · 滚轮缩放 · 双击定焦 · 悬停/选中暂停自转</div>
     <div id="empty" class="empty-state"${emptyHidden}>
       <div class="empty-icon">✧</div>
       <h2 class="empty-title">还没有可绘制的节点</h2>
@@ -1481,6 +1691,8 @@ ${renderLegendEdgeRows(extraTypes)}
 </div>
 <script id="graph-data" type="application/json">${graphPayload}</script>
 <script>${inlineScriptSource(source)}</script>
+<script>${inlineScriptSource(threeLib)}</script>
+<script>${inlineScriptSource(sphereEngine)}</script>
 <script>${configScript}${CLIENT_APP}</script>
 </body>
 </html>

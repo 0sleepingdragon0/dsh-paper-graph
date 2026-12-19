@@ -604,7 +604,16 @@ const requiredStrings = [
   ['性能优化开关 hideEdgesOnViewport', 'hideEdgesOnViewport'],
   ['性能优化开关 textureOnViewport', 'textureOnViewport'],
   ['性能优化开关 motionBlur', 'motionBlur'],
-  ['系统字体栈（无 webfont）', 'sans-serif']
+  ['系统字体栈（无 webfont）', 'sans-serif'],
+  ['球面星球画布 id="sphere"', 'id="sphere"'],
+  ['3D / 平面视图切换 id="viewSwitch"', 'id="viewSwitch"'],
+  ['球面视图按钮 data-view="sphere"', 'data-view="sphere"'],
+  ['平面视图按钮 data-view="planar"', 'data-view="planar"'],
+  ['自转开关 id="btnSpin"', 'id="btnSpin"'],
+  ['球面布局 computeSphereLayout', 'function computeSphereLayout'],
+  ['球面视图引擎 createSphereView', 'function createSphereView'],
+  ['内联 three.js 全局 __DSH_THREE__', '__DSH_THREE__'],
+  ['球面视图操作提示', '拖动旋转'],
 ]
 for (const [label, needle] of requiredStrings) {
   check(label, html.includes(needle), '缺少 ' + JSON.stringify(needle))

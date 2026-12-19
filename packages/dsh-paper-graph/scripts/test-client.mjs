@@ -133,6 +133,35 @@ check('path respects the hop ceiling', findPath(edges, 'p2', 'c2', 1) === null)
 check('path to an unknown node is null', findPath(edges, 'p2', 'ghost', 6) === null)
 check('path to itself is zero hops', findPath(edges, 'p1', 'p1', 6)?.ids?.join('>') === 'p1')
 
+// --- the 3D sphere layout (shared by the Web GUI and the offline export) ---
+const { computeSphereLayout, sphereSelectionNeighbors, sphereNodeDiameter, createSphereView } = await evalPart(
+  '31-sphere-engine.js',
+  ['computeSphereLayout', 'sphereSelectionNeighbors', 'sphereNodeDiameter', 'createSphereView'],
+)
+const sphere = computeSphereLayout(nodes, edges)
+check('sphere layout positions every node', sphere.size === 4)
+check(
+  'sphere layout is deterministic',
+  JSON.stringify([...sphere.entries()]) === JSON.stringify([...computeSphereLayout(nodes, edges).entries()]),
+)
+check(
+  'sphere layout points are finite unit vectors',
+  [...sphere.values()].every(
+    (p) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z) && Math.abs(Math.hypot(p.x, p.y, p.z) - 1) < 1e-6,
+  ),
+)
+check(
+  'sphere layout is not degenerate',
+  new Set([...sphere.values()].map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)},${p.z.toFixed(3)}`)).size === 4,
+)
+check(
+  'sphere selection keeps the node and its neighbours',
+  [...sphereSelectionNeighbors(edges, 'p1')].sort().join(',') === 'c1,c2,p1,p2',
+)
+check('sphere selection of a leaf is just both ends', [...sphereSelectionNeighbors(edges, 'c2')].sort().join(',') === 'c2,p1')
+check('sphere node diameter grows with degree', sphereNodeDiameter({ kind: 'concept', degree: 20 }) > sphereNodeDiameter({ kind: 'concept', degree: 1 }))
+check('createSphereView degrades gracefully without three or a host', createSphereView(null) === null)
+
 // --- the factory itself ---
 const registered = []
 let handler = null

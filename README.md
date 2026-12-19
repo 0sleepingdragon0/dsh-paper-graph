@@ -25,7 +25,7 @@ PDF 语料 → 文本/元数据/参考文献 → 模型抽概念（强制逐字�
 - **索引**：扫一个目录里的 PDF，抽标题/作者/年份/arXiv ID/参考文献，用模型从正文抽概念，每个概念必须附一句**逐字原文引用**；找不到原文的条目直接丢弃并计数（不会出现凭空捏造的概念）。
 - **归并**：跨论文按名字/别名/相似度合并同一个概念，记录每篇论文与它的关系（定义 / 使用 / 改进 / 批评）。
 - **查询**：问概念 → 定义句 + 出处（《标题》(年份) §节: 原句）；问论文 → 概念、参考文献、被引；问任意两个节点 → 概念↔论文交替的最短路，每一跳都带证据。
-- **可视化**：DSH 里的整页交互面板（搜索、筛选、点节点看详情、路径高亮、导出 PNG），以及一份**断网可双击打开**的单文件 HTML 星系图。
+- **可视化**：DSH 里的整页交互面板（默认可旋转的 3D 星球、可切回平面；搜索、筛选、点节点看详情、路径高亮、导出 PNG），以及一份**断网可双击打开**的单文件 HTML 星系图。
 
 ## 安装
 
@@ -106,7 +106,8 @@ git clone https://github.com/0sleepingdragon0/dsh-paper-graph.git
 
 侧边栏「论文概念图」→ 中央整页，所有预设模式下可见：
 
-- 拖拽平移、滚轮缩放、点节点看详情（论文：概念与角色、参考文献、被引；概念：定义句与出处）；
+- 默认「星球」视图：节点铺在可旋转的球面上，拖拽旋转、滚轮缩放，自动缓慢自转（悬停 / 选中 / 看通路时暂停，也可手动暂停），景深远大远小；点节点看详情，双击聚焦，「重置视角」复位；
+- 顶部「星球 / 平面」可切回平面视图：拖拽平移、滚轮缩放、Cytoscape 布局与「重新布局」照旧；WebGL 不可用时自动落回平面；
 - 点中节点后只保留它和一跳邻居，其余淡成残影，点空白恢复；
 - 搜索跳转、论文/概念列表、年份区间、5 类边过滤、「仅看邻居」；
 - 「设为起点 / 设为终点」→「查通路」高亮最短路径并列出每跳证据；
@@ -147,6 +148,7 @@ samples/                     4 篇样例论文（.gitignore 未收录，仅本�
 ```bash
 node scripts/build-client.mjs      # 面板产物
 node scripts/test-client.mjs       # 客户端：locale、布局、注册
+node scripts/test-render.mjs       # 离线 HTML：结构、3D 视图与内联资源
 node scripts/test-route.mjs        # 宿主路由：图 / 演示 / 设置 / 上传 / 站点 / 版本
 node scripts/test-pipeline.mjs     # 桩模型跑通 索引→查询→路径→导出→重置
 node scripts/test-offline.mjs      # 无模型/断网时的降级
@@ -154,6 +156,8 @@ node scripts/test-roles.mjs        # 双实例角色隔离
 node scripts/test-sources.mjs      # 站点解析、限流、导入
 node scripts/test-sources-live.mjs # 真实联网（arxiv / openalex / crossref）
 ```
+
+重新构建前先在 `packages/dsh-paper-graph/` 里 `npm install` 拉齐构建用的 devDependencies（`three`、`esbuild`）；运行时依赖仍随包提交，不需要安装。
 
 ## 许可
 
