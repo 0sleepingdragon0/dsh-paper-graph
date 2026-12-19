@@ -162,6 +162,30 @@ check('sphere selection of a leaf is just both ends', [...sphereSelectionNeighbo
 check('sphere node diameter grows with degree', sphereNodeDiameter({ kind: 'concept', degree: 20 }) > sphereNodeDiameter({ kind: 'concept', degree: 1 }))
 check('createSphereView degrades gracefully without three or a host', createSphereView(null) === null)
 
+// DSH marks the resolved dark palette on <body>; the 3D backdrop stays black in
+// light themes only, without recolouring the shared engine palette.
+let sphereThemeDark = false
+const sphereThemeSandbox = {
+  document: { body: { hasAttribute: (name) => name === 'data-ds-dark-theme' && sphereThemeDark } },
+  window: { getComputedStyle: () => null },
+}
+vm.createContext(sphereThemeSandbox)
+const sphereThemeSource = (await readFile(join(root, 'client-src', '30-view.js'), 'utf8')) + '\n' + (await readFile(join(root, 'client-src', '32-sphere-canvas.js'), 'utf8'))
+const { isSphereLightTheme, readSpherePalette } = vm.runInContext(
+  sphereThemeSource + '\n;({ isSphereLightTheme, readSpherePalette })',
+  sphereThemeSandbox,
+  { filename: 'sphere-theme.js' },
+)
+check('light DSH theme is detected for the sphere backdrop', isSphereLightTheme() === true)
+const lightSpherePalette = readSpherePalette(null)
+check('light-theme sphere backdrop is pure black', lightSpherePalette.background === '#000000', lightSpherePalette.background)
+check('light-theme override leaves the other sphere colours alone', lightSpherePalette.label === '#e8e8ee' && lightSpherePalette.paper === '#5b8def')
+sphereThemeDark = true
+check('dark DSH theme keeps the palette background', isSphereLightTheme() === false && readSpherePalette(null).background === '#101014')
+const sphereCanvasSource = await readFile(join(root, 'client-src', '32-sphere-canvas.js'), 'utf8')
+check('SphereCanvas applies sphere palette on mount and theme changes', (sphereCanvasSource.match(/view\.setPalette\(readSpherePalette\(host\)\)/g) || []).length === 2)
+check('SphereCanvas observes the body dark-theme attribute', sphereCanvasSource.includes("attributeFilter: ['data-ds-dark-theme']"))
+
 // --- the factory itself ---
 const registered = []
 let handler = null

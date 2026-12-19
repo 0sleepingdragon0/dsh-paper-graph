@@ -6723,8 +6723,23 @@ function createSphereView(host, options = {}) {
  * controls, hover/selection emphasis and PNG export all live in
  * 31-sphere-engine.js — the same file is inlined into the offline HTML export.
  */
+
+// DSH's ThemePresenter marks the resolved dark palette on <body>. The light
+// palette has a pale --dsw-alias-bg-base, which washes out the 3D planet; the
+// planet keeps a black backdrop instead. Only the background is overridden.
+function isSphereLightTheme() {
+  if (typeof document === 'undefined' || !document.body) return false
+  return !document.body.hasAttribute('data-ds-dark-theme')
+}
+
+function readSpherePalette(element) {
+  const palette = readPalette(element)
+  return isSphereLightTheme() ? { ...palette, background: '#000000' } : palette
+}
+
 function SphereCanvas(props) {
   const { nodes, edges, positions, selectedId, pathIds, neighbors, visibleIds, onSelect, onOpen, t, exportSignal, autoRotate } = props
+  const lightTheme = isSphereLightTheme()
   const hostRef = React.useRef(null)
   const viewRef = React.useRef(null)
   const callbackRef = React.useRef({ onSelect, onOpen })
@@ -6748,7 +6763,7 @@ function SphereCanvas(props) {
       return undefined
     }
     viewRef.current = view
-    view.setPalette(readPalette(host))
+    view.setPalette(readSpherePalette(host))
     view.setGraph({ nodes, edges, positions, visibleIds })
     view.setHighlight({ selectedId, pathIds, neighbors })
     view.setAutoRotate(autoRotate !== false)
@@ -6779,7 +6794,7 @@ function SphereCanvas(props) {
   React.useEffect(() => {
     const host = hostRef.current
     const view = viewRef.current
-    if (host && view) view.setPalette(readPalette(host))
+    if (host && view) view.setPalette(readSpherePalette(host))
   }, [themeTick])
 
   React.useEffect(() => {
@@ -6792,6 +6807,9 @@ function SphereCanvas(props) {
     if (typeof MutationObserver === 'undefined') return undefined
     const observer = new MutationObserver(() => setThemeTick((value) => value + 1))
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] })
+    // ThemePresenter toggles data-ds-dark-theme on <body>; the root style also
+    // changes, but observing the attribute keeps the switch immediate.
+    if (document.body) observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] })
     return () => observer.disconnect()
   }, [])
 
@@ -6805,7 +6823,7 @@ function SphereCanvas(props) {
         minWidth: '0',
         minHeight: '0',
         overflow: 'hidden',
-        background: 'var(--dsw-alias-bg-base)',
+        background: lightTheme ? '#000000' : 'var(--dsw-alias-bg-base)',
       },
     },
     h(
